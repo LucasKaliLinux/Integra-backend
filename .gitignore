@@ -22,3 +22,6 @@
 Homestead.json
 Homestead.yaml
 Thumbs.db
+
+# CSVs brutos do TSE (grandes/dados pessoais) — nunca versionar
+/database/seeders/data/TSE/
