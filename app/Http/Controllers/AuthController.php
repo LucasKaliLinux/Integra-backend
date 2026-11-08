@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Http\Requests\LoginRequest;
+use App\Http\Resources\GabineteResource;
 use App\Models\Acao;
 use App\Models\Lideranca;
 use Illuminate\Auth\Events\Logout;
@@ -84,16 +85,22 @@ class AuthController extends Controller
     {
         $user = $request->user();
 
+        // Eager load do gabinete (via deputado) para o contrato de onboarding.
+        $user->loadMissing('deputado.gabinete');
+        $gabinete = $user->deputado?->gabinete;
+
         return response()->json([
             'id' => $user->id,
             'name' => $user->name,
             'email' => $user->email,
+            'email_verificado' => $user->hasVerifiedEmail(),
             'deputado' => $user->deputado ? [
                 'id' => $user->deputado->id,
                 'nome' => $user->deputado->nome,
                 'partido' => $user->deputado->partido,
                 'cargo' => $user->deputado->cargo,
             ] : null, // ⬅️ CORREÇÃO
+            'gabinete' => $gabinete ? new GabineteResource($gabinete) : null,
             'roles' => $user->getRoleNames(),
             'permissions' => $user->getAllPermissions()->pluck('name'),
         ], 200);

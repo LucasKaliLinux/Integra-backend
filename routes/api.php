@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\AcaoController;
 use App\Http\Controllers\AniversarioController;
+use App\Http\Controllers\AniversarioMunicipioController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\CampanhaMaterialController;
 use App\Http\Controllers\CampanhaMaterialTipoController;
@@ -11,8 +12,18 @@ use App\Http\Controllers\EstrategiaLiderancaController;
 use App\Http\Controllers\EstrategiaMunicipioController;
 use App\Http\Controllers\ExportAcaoController;
 use App\Http\Controllers\ImportAcaoController;
+use App\Http\Controllers\InsightMunicipioController;
 use App\Http\Controllers\LiderancaController;
 use App\Http\Controllers\NotificacaoClienteController;
+use App\Http\Controllers\Onboarding\AsaasWebhookController;
+use App\Http\Controllers\Onboarding\AssinaturaController;
+use App\Http\Controllers\Onboarding\DeputadoDisponivelController;
+use App\Http\Controllers\Onboarding\EmailVerificationController;
+use App\Http\Controllers\Onboarding\PasswordResetController;
+use App\Http\Controllers\Onboarding\PlanoController;
+use App\Http\Controllers\Onboarding\RegisterController;
+use App\Http\Controllers\Onboarding\SolicitacaoAcessoController;
+use App\Http\Controllers\Onboarding\TermoVigenteController;
 use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\SuperAdmin\AtividadeController;
 use App\Http\Controllers\SuperAdmin\CargoController;
@@ -21,11 +32,14 @@ use App\Http\Controllers\SuperAdmin\ClassificacaoController;
 use App\Http\Controllers\SuperAdmin\DashboardController;
 use App\Http\Controllers\SuperAdmin\DeputadoController;
 use App\Http\Controllers\SuperAdmin\EsferaGovernoController;
+use App\Http\Controllers\SuperAdmin\GabineteController;
 use App\Http\Controllers\SuperAdmin\MunicipioController;
 use App\Http\Controllers\SuperAdmin\NotificacaoController;
 use App\Http\Controllers\SuperAdmin\OrgaoGovernoController;
+use App\Http\Controllers\SuperAdmin\SolicitacaoAcessoController as SuperSolicitacaoAcessoController;
 use App\Http\Controllers\SuperAdmin\StatusAcaoController;
 use App\Http\Controllers\SuperAdmin\StatusController;
+use App\Http\Controllers\SuperAdmin\TermoController;
 use App\Http\Controllers\SuperAdmin\TipoAcaoController;
 use App\Http\Controllers\SuperAdmin\TipoOrgaoController;
 use App\Http\Controllers\UserManagementController;
@@ -33,7 +47,61 @@ use Illuminate\Support\Facades\Route;
 
 Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:login');
 
-Route::middleware('auth:sanctum', 'active')->group(function () {
+/*
+|--------------------------------------------------------------------------
+| Onboarding / Assinatura — rotas PÚBLICAS
+|--------------------------------------------------------------------------
+*/
+// Cadastro público (fluxo semi-automático).
+Route::post('/register', [RegisterController::class, 'store'])->middleware('throttle:register');
+
+// Busca de deputados reivindicáveis (não enumera quem já tem gabinete).
+Route::get('/deputados/disponiveis', [DeputadoDisponivelController::class, 'index']);
+
+// Solicitar acesso a um gabinete existente — PÚBLICO (visitante sem conta).
+Route::post('/solicitar-acesso', [SolicitacaoAcessoController::class, 'storePublico'])
+    ->middleware('throttle:register');
+
+// Termo de uso vigente (para o cadastro exibir o que está sendo aceito).
+Route::get('/termos/vigente', [TermoVigenteController::class, 'show']);
+
+// Redefinição de senha (convite de acesso e "esqueci minha senha").
+Route::post('/reset-password', [PasswordResetController::class, 'reset'])
+    ->middleware('throttle:reset-password');
+Route::post('/forgot-password', [PasswordResetController::class, 'forgot'])
+    ->middleware('throttle:reset-password');
+
+// Verificação de e-mail por link assinado nativo (expira ~60min). Assinatura
+// RELATIVA (`signed:relative`): a SPA e a API vivem em hosts distintos e o
+// frontend repassa a assinatura à API — validar absoluto daria 403 por
+// divergência de host/porta. O hash sha1(email) checado no controller é defesa
+// adicional sobre id+hash e permanece.
+Route::get('/email/verify/{id}/{hash}', [EmailVerificationController::class, 'verify'])
+    ->middleware(['signed:relative', 'throttle:6,1'])
+    ->name('verification.verify');
+
+// Webhook do Asaas (autenticado por header asaas-access-token, não por sanctum).
+Route::post('/webhooks/asaas', [AsaasWebhookController::class, 'handle'])
+    ->middleware('throttle:asaas-webhook');
+
+Route::middleware(['auth:sanctum', 'active'])->group(function () {
+    // Reenvio do link de verificação (throttle por usuário+IP).
+    Route::post('/email/verify/resend', [EmailVerificationController::class, 'resend'])
+        ->middleware('throttle:verify-resend');
+
+    // Solicitar acesso a um gabinete existente — fora do middleware `client`
+    // porque o solicitante pode ainda não ter gabinete próprio. Exige e-mail
+    // verificado: o fluxo legítimo (perdedor da corrida / deputado já com
+    // gabinete) já verificou; barra pré-cadastros não verificados (anti-spam).
+    Route::post('/me/solicitar-acesso', [SolicitacaoAcessoController::class, 'store'])
+        ->middleware('verified');
+
+    // Solicitar acesso ao gabinete do PRÓPRIO título pretendido — para o
+    // perdedor da corrida de materialização (autenticado, verificado, sem
+    // gabinete). Título vem do usuário logado, nunca do body (sem IDOR).
+    Route::post('/me/solicitar-acesso-pretendido', [SolicitacaoAcessoController::class, 'storePretendido'])
+        ->middleware('verified');
+
     // Rotas de perfil amplo
     Route::get('/me', [AuthController::class, 'me']);
     Route::post('/logout', [AuthController::class, 'logout']);
@@ -58,11 +126,30 @@ Route::middleware('auth:sanctum', 'active')->group(function () {
     Route::get('/cargos', [CargoController::class, 'index']);
 
     Route::middleware(['client', 'registrar.atividade'])->group(function () {
-        Route::get('/me/dashboard', [AuthController::class, 'dashboard']);
-        Route::get('/me/metadata', [AuthController::class, 'metadata']);
-        Route::get('/me/aniversarios', [AniversarioController::class, 'index']);
+        // --- Onboarding / conversão (NÃO passa pelo gate `plano`) ---
+        // Estas rotas PRECISAM continuar acessíveis a quem está trial_expirado /
+        // reprovado_trial / assinatura_pendente para poder assinar o PRO. Por isso
+        // ficam FORA do middleware `plano` (só `client`).
+        Route::post('/me/plano', [PlanoController::class, 'escolher'])->middleware('can:acessar-billing');
+        Route::post('/me/plano/voltar', [PlanoController::class, 'voltar'])->middleware('can:acessar-billing');
+        Route::post('/me/checkout', [PlanoController::class, 'checkout'])->middleware(['throttle:checkout', 'can:acessar-billing']);
+        // Aba Cobrança (snapshot de assinatura) — só o admin do gabinete (billing).
+        Route::get('/me/assinatura', [AssinaturaController::class, 'show'])->middleware('can:acessar-billing');
+        Route::get('/me/solicitacoes', [SolicitacaoAcessoController::class, 'pendentes']);
+        Route::patch('/me/solicitacoes/{id}/decidir', [SolicitacaoAcessoController::class, 'decidir']);
 
-        Route::prefix('users')->group(function () {
+        Route::get('/me/metadata', [AuthController::class, 'metadata']);
+
+        // --- Recursos de negócio: exigem gabinete com acesso liberado ---
+        Route::middleware('plano')->group(function () {
+            Route::get('/me/dashboard', [AuthController::class, 'dashboard']);
+            Route::get('/me/aniversarios', [AniversarioController::class, 'index']);
+            Route::get('/me/aniversarios/municipios', [AniversarioMunicipioController::class, 'index']);
+        });
+
+        // Gestão de equipe é OPERACIONAL: exige gabinete com acesso liberado
+        // (trial_expirado e demais estados não-liberados ficam de fora).
+        Route::prefix('users')->middleware('plano')->group(function () {
             Route::get('/', [UserManagementController::class, 'index']);
             Route::post('/', [UserManagementController::class, 'store']);
             Route::put('/{id}', [UserManagementController::class, 'update']);
@@ -70,7 +157,7 @@ Route::middleware('auth:sanctum', 'active')->group(function () {
             Route::delete('/{id}', [UserManagementController::class, 'destroy']);
         });
 
-        Route::prefix('/me/estrategia')->group(function () {
+        Route::prefix('/me/estrategia')->middleware('plano')->group(function () {
 
             Route::prefix('/lideranca')->group(function () {
                 Route::get('/{id}', [EstrategiaLiderancaController::class, 'index']);
@@ -84,6 +171,7 @@ Route::middleware('auth:sanctum', 'active')->group(function () {
                 Route::get('/portifolio', [EstrategiaController::class, 'portifolio']);
                 Route::get('/selecionados', [EstrategiaController::class, 'selecionados']);
                 Route::get('/auto', [EstrategiaController::class, 'autoSelect']);
+                Route::get('/mapa', [EstrategiaController::class, 'mapa']);
                 Route::post('/', [EstrategiaController::class, 'update']);
 
                 Route::prefix('/{municipio}')->group(function () {
@@ -93,11 +181,22 @@ Route::middleware('auth:sanctum', 'active')->group(function () {
                     Route::get('/estrutura', [EstrategiaMunicipioController::class, 'estrutura']);
                     Route::get('/acoes', [EstrategiaMunicipioController::class, 'acoes']);
                     Route::get('/historico', [EstrategiaMunicipioController::class, 'historico']);
+                    Route::get('/resumo-mapa', [EstrategiaMunicipioController::class, 'resumoMapa']);
+
+                    // Insight IA — kill switch global (INSIGHT_ATIVO no .env) e,
+                    // quando ligado, ainda sujeito ao gate de plano PRO-only
+                    // (Gate recurso-pro). Os dois controles coexistem.
+                    if (config('insight.ativo')) {
+                        Route::get('/insight', [InsightMunicipioController::class, 'show'])
+                            ->middleware('can:recurso-pro');
+                        Route::post('/insight', [InsightMunicipioController::class, 'store'])
+                            ->middleware('can:recurso-pro');
+                    }
                 });
             });
         });
 
-        Route::prefix('/acoes')->group(function () {
+        Route::prefix('/acoes')->middleware('plano')->group(function () {
             // Upload de instrumento
             Route::post('/{id}/upload-instrumento', [AcaoController::class, 'uploadInstrumento']);
             Route::delete('/{id}/instrumento', [AcaoController::class, 'deleteInstrumento']);
@@ -108,25 +207,30 @@ Route::middleware('auth:sanctum', 'active')->group(function () {
             Route::get('/import/{id}', [ImportAcaoController::class, 'show']);
             Route::get('/imports', [ImportAcaoController::class, 'index']);
 
-            Route::post('/exportar-pdf', [ExportAcaoController::class, 'store']);
+            // Exportação PDF — feature PRO-only (Gate recurso-pro).
+            Route::post('/exportar-pdf', [ExportAcaoController::class, 'store'])
+                ->middleware('can:recurso-pro');
             Route::get('/exports/{id}', [ExportAcaoController::class, 'show']);
             Route::get('/exports/{id}/download', [ExportAcaoController::class, 'download']);
             Route::get('/exports', [ExportAcaoController::class, 'index']);
         });
 
-        Route::prefix('notificacoes')->group(function () {
+        // Notificações também são operacionais (trial_expirado não lê/gerencia).
+        Route::prefix('notificacoes')->middleware('plano')->group(function () {
             Route::get('/', [NotificacaoClienteController::class, 'index']);
             Route::post('/mark-all-read', [NotificacaoClienteController::class, 'markAllAsRead']);
             Route::get('/unread-count', [NotificacaoClienteController::class, 'unreadCount']);
         });
 
-        Route::apiResource('acoes', AcaoController::class);
-        Route::apiResource('liderancas', LiderancaController::class);
+        Route::middleware('plano')->group(function () {
+            Route::apiResource('acoes', AcaoController::class);
+            Route::apiResource('liderancas', LiderancaController::class);
+        });
 
         // Módulo temporário de campanha eleitoral — só registrado com a
         // feature flag ligada (CAMPANHA_ATIVA no .env).
         if (config('campanha.ativo')) {
-            Route::prefix('campanha')->group(function () {
+            Route::prefix('campanha')->middleware('plano')->group(function () {
                 Route::apiResource('politicos', CampanhaPoliticoController::class);
                 Route::apiResource('tipos-material', CampanhaMaterialTipoController::class);
                 Route::apiResource('materiais', CampanhaMaterialController::class);
@@ -141,6 +245,30 @@ Route::middleware('auth:sanctum', 'active')->group(function () {
 
         // Status dos serviços
         Route::get('/status', [StatusController::class, 'index']);
+
+        // Gabinetes — fila/aprovação de trial e revisão interna (antifraude).
+        Route::prefix('gabinetes')->group(function () {
+            Route::get('/trial-pendentes', [GabineteController::class, 'filaTrial']);
+            Route::get('/revisao-pendentes', [GabineteController::class, 'revisaoPendentes']);
+            Route::patch('/{id}/aprovar-trial', [GabineteController::class, 'aprovarTrial']);
+            Route::patch('/{id}/reprovar-trial', [GabineteController::class, 'reprovarTrial']);
+            Route::patch('/{id}/revisao', [GabineteController::class, 'revisao']);
+        });
+
+        // Termos de uso (CRUD).
+        Route::prefix('termos')->group(function () {
+            Route::get('/', [TermoController::class, 'index']);
+            Route::get('/{id}', [TermoController::class, 'show']);
+            Route::post('/', [TermoController::class, 'store']);
+            Route::put('/{id}', [TermoController::class, 'update']);
+            Route::delete('/{id}', [TermoController::class, 'destroy']);
+        });
+
+        // Solicitações de acesso — fallback do super_admin.
+        Route::prefix('solicitacoes-acesso')->group(function () {
+            Route::get('/', [SuperSolicitacaoAcessoController::class, 'index']);
+            Route::patch('/{id}/decidir', [SuperSolicitacaoAcessoController::class, 'decidir']);
+        });
 
         // Categorias
         Route::prefix('categorias')->group(function () {

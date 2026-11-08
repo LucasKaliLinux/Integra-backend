@@ -6,12 +6,18 @@ use App\Http\Resources\AcaoMunicipioResource;
 use App\Models\Acao;
 use App\Models\Lideranca;
 use App\Models\Municipio;
+use App\Services\Estrategia\ClassificacaoEstrategicaService;
+use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 
 class EstrategiaMunicipioController extends Controller
 {
+    public function __construct(
+        private ClassificacaoEstrategicaService $classificacaoService
+    ) {}
+
     public function show(Request $request, $id)
     {
         $user = $request->user();
@@ -112,54 +118,15 @@ class EstrategiaMunicipioController extends Controller
                 ->where('ano', $anoMaisRecenteGlobal)
                 ->value('total_eleitores') ?? 0;
 
-            $evolucaoVotos = DB::table('votacao')
-                ->select('ano', DB::raw('SUM(votos) as total_votos'))
-                ->where('titulo_eleitoral_candidato', $user->deputado->titulo_eleitoral)
-                ->where('id_municipio', $id)
-                ->whereIn('cargo', ['deputado estadual', 'deputado federal'])
-                ->groupBy('ano')
-                ->orderBy('ano', 'ASC')
-                ->get();
+            // Os dois eixos do Status Estratégico (potencial/crescimento
+            // eleitoral e alinhamento político) vêm do mesmo Service usado
+            // pelo mapa estratégico e pelo resumo do mapa — nunca calcule
+            // essa fórmula inline de novo aqui.
+            $classificacao = $this->classificacaoService->calcularParaMunicipio($user->deputado, (int) $id);
 
-            $potencialEleitoral = 'Sem histórico';
-
-            if ($evolucaoVotos->count() >= 2) {
-                $primeiroAno = $evolucaoVotos->first();
-                $ultimoAno = $evolucaoVotos->last();
-
-                $crescimentoPercentual = $primeiroAno->total_votos > 0
-                    ? (($ultimoAno->total_votos - $primeiroAno->total_votos) / $primeiroAno->total_votos) * 100
-                    : null;
-
-                if ($crescimentoPercentual > 15) {
-                    $potencialEleitoral = 'Alto';
-                } elseif ($crescimentoPercentual > 0) {
-                    $potencialEleitoral = 'Médio';
-                } else {
-                    $potencialEleitoral = 'Baixo';
-                }
-            } elseif ($evolucaoVotos->count() == 1) {
-                $potencialEleitoral = 'Indefinido';
-            }
-
-            $liderancas = Lideranca::where('deputado_id', $user->deputado_id)
-                ->select(
-                    DB::raw('COUNT(*) as total'),
-                    DB::raw('SUM(CASE WHEN alinhamento = "aliado" THEN 1 ELSE 0 END) as aliados'),
-                    DB::raw('SUM(CASE WHEN alinhamento = "oposicao" THEN 1 ELSE 0 END) as oposicao')
-                )
-                ->where('id_municipio', $id)
-                ->first();
-
-            $alinhamentoPolitico = 'Neutro';
-
-            if ($liderancas && $liderancas->total > 0) {
-                if ($liderancas->aliados > $liderancas->oposicao) {
-                    $alinhamentoPolitico = 'Favorável';
-                } elseif ($liderancas->oposicao > $liderancas->aliados) {
-                    $alinhamentoPolitico = 'Desfavorável';
-                }
-            }
+            $potencialEleitoral = $classificacao['potencial_eleitoral'];
+            $crescimentoPercentual = $classificacao['crescimento_percentual'];
+            $alinhamentoPolitico = $classificacao['alinhamento_politico'];
 
             $statusConcluida = DB::table('status_acao')->where('slug', 'concluida')->value('id');
 
@@ -187,18 +154,118 @@ class EstrategiaMunicipioController extends Controller
                 'total_eleitores' => (int) $totalEleitores,
                 'ano_eleitores' => $anoMaisRecenteGlobal,
                 'potencial_eleitoral' => $potencialEleitoral,
-                'crescimento_percentual' => isset($crescimentoPercentual) ? round($crescimentoPercentual, 2) : null,
+                'crescimento_percentual' => $crescimentoPercentual,
                 'alinhamento_politico' => $alinhamentoPolitico,
+                // Aditivo — não existia antes do módulo de mapa estratégico,
+                // mas é derivado dos mesmos eixos já retornados acima, então
+                // expô-lo aqui evita o frontend recalcular por conta própria.
+                // Não remove/renomeia nenhum campo existente.
+                'status_estrategico' => $classificacao['status_estrategico'],
+                // Explicabilidade da classificação (aditivo, Fase 2) — nível de
+                // confiança, eixos que pesaram, dados faltantes e sugestão.
+                'confianca' => $classificacao['confianca'],
+                'fatores' => $classificacao['fatores'],
+                'dados_faltantes' => $classificacao['dados_faltantes'],
+                'sugestao' => $classificacao['sugestao'],
                 'liderancas' => [
-                    'total' => (int) ($liderancas->total ?? 0),
-                    'aliados' => (int) ($liderancas->aliados ?? 0),
-                    'oposicao' => (int) ($liderancas->oposicao ?? 0),
+                    'total' => $classificacao['liderancas_total'],
+                    'aliados' => $classificacao['liderancas_aliados'],
+                    'oposicao' => $classificacao['liderancas_oposicao'],
                 ],
                 'acoes_concluidas' => $acoesConcluidas,
             ];
         });
 
         return response()->json($dados);
+    }
+
+    /**
+     * Dados leves para o painel lateral do mapa estratégico ao clicar num
+     * município — não é a tela de detalhe completa (show()/overview()), só
+     * o essencial para um resumo rápido.
+     */
+    public function resumoMapa(Request $request, $id)
+    {
+        $user = $request->user();
+
+        $dados = Cache::remember("municipio_resumo_mapa_{$id}_{$user->id}", 900, function () use ($id, $user) {
+
+            $municipio = Municipio::where('id_municipio', $id)
+                ->select('id_municipio', 'nome', 'populacao', 'emancipacao_dia', 'emancipacao_mes')
+                ->first();
+
+            if (! $municipio) {
+                return null;
+            }
+
+            $anoMaisRecenteGlobal = DB::table('eleitores')->max('ano');
+
+            $totalEleitores = DB::table('eleitores')
+                ->where('id_municipio', $id)
+                ->where('ano', $anoMaisRecenteGlobal)
+                ->value('total_eleitores') ?? 0;
+
+            $totalAcoes = Acao::where('deputado_id', $user->deputado_id)
+                ->where('id_municipio', $id)
+                ->count();
+
+            // Mesmo Service usado por overview() e pelo mapa — garante que o
+            // status mostrado no painel lateral é sempre o mesmo que colore
+            // o município no mapa.
+            $classificacao = $this->classificacaoService->calcularParaMunicipio($user->deputado, (int) $id);
+
+            $aniversario = $this->proximoAniversario($municipio->emancipacao_dia, $municipio->emancipacao_mes);
+
+            return [
+                'id_municipio' => $municipio->id_municipio,
+                'nome' => $municipio->nome,
+                'populacao' => (int) $municipio->populacao,
+                'total_eleitores' => (int) $totalEleitores,
+                'total_liderancas' => $classificacao['liderancas_total'],
+                'total_acoes' => $totalAcoes,
+                'status_estrategico' => $classificacao['status_estrategico'],
+                // Explicabilidade da classificação (aditivo, Fase 2).
+                'confianca' => $classificacao['confianca'],
+                'fatores' => $classificacao['fatores'],
+                'dados_faltantes' => $classificacao['dados_faltantes'],
+                'sugestao' => $classificacao['sugestao'],
+                'proxima_data_aniversario' => $aniversario['proxima_data_aniversario'] ?? null,
+                'dias_ate_aniversario' => $aniversario['dias_ate_aniversario'] ?? null,
+            ];
+        });
+
+        if (! $dados) {
+            return response()->json(['message' => 'Município não encontrado.'], 404);
+        }
+
+        return response()->json($dados);
+    }
+
+    /**
+     * Próxima data de aniversário (emancipação) de um município a partir de
+     * dia/mês, com a mesma regra de fronteira usada em
+     * AniversarioMunicipioController: no PRÓPRIO dia do aniversário, o
+     * "próximo" continua sendo este ano (nunca soma um ano a mais).
+     *
+     * @return array{proxima_data_aniversario: string, dias_ate_aniversario: int}|null
+     */
+    private function proximoAniversario(?int $emancipacaoDia, ?int $emancipacaoMes): ?array
+    {
+        if (! $emancipacaoDia || ! $emancipacaoMes) {
+            return null;
+        }
+
+        $hoje = Carbon::today();
+        $proxima = Carbon::create($hoje->year, $emancipacaoMes, $emancipacaoDia)->startOfDay();
+
+        if ($proxima->lt($hoje)) {
+            $proxima->addYear();
+        }
+
+        return [
+            'proxima_data_aniversario' => $proxima->format('Y-m-d'),
+            'dias_ate_aniversario' => (int) $hoje->diffInDays($proxima),
+        ];
     }
 
     public function eleitoral(Request $request, $id)

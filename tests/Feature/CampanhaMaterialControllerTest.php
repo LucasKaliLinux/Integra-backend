@@ -11,21 +11,27 @@ use App\Models\Municipio;
 use App\Models\User;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Spatie\Permission\Models\Role;
+use Tests\Concerns\CriaGabineteDeTeste;
 use Tests\TestCase;
 
 class CampanhaMaterialControllerTest extends TestCase
 {
+    use CriaGabineteDeTeste;
     use DatabaseTransactions;
 
     private function criarDeputado(string $nome): Deputado
     {
-        return Deputado::create([
+        $deputado = Deputado::create([
             'titulo_eleitoral' => fake()->unique()->numerify('##########'),
             'nome' => $nome.' '.uniqid(),
             'partido' => 'AAA',
             'cargo' => 'deputado estadual',
             'ativo' => true,
         ]);
+
+        $this->criarGabineteCortesia($deputado);
+
+        return $deputado;
     }
 
     private function criarUsuario(Deputado $deputado, string $role = 'admin'): User

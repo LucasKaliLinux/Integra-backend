@@ -14,9 +14,15 @@ class Municipio extends Model
 
     protected $keyType = 'int';
 
+    // Dataset externo (como `eleitores`/`votacao`) — a tabela não tem
+    // created_at/updated_at.
+    public $timestamps = false;
+
     protected $fillable = [
         'nome',
         'populacao',
+        'emancipacao_dia',
+        'emancipacao_mes',
     ];
 
     public function scopeFilter($query, $filters)

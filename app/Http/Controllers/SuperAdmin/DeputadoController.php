@@ -5,6 +5,8 @@ namespace App\Http\Controllers\SuperAdmin;
 use App\Http\Controllers\Controller;
 use App\Models\Deputado;
 use App\Models\User;
+use App\Services\Gabinete\GabineteStateMachine;
+use App\Services\Onboarding\OnboardingService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
@@ -231,33 +233,34 @@ class DeputadoController extends Controller
     }
 
     /**
-     * Atualiza deputado (só ativo/inativo)
+     * Atualiza deputado (só ativo/inativo). Ativar/desativar é uma ação real
+     * dirigida pela máquina de estados do gabinete.
      */
-    public function update(Request $request, int $id)
+    public function update(Request $request, int $id, GabineteStateMachine $stateMachine)
     {
-        $deputado = Deputado::findOrFail($id);
+        $deputado = Deputado::with('gabinete')->findOrFail($id);
 
         $validated = $request->validate([
             'ativo' => 'required|boolean',
         ]);
 
-        $deputado->update($validated);
+        $this->definirAtivacao($deputado, (bool) $validated['ativo'], $stateMachine);
 
         return response()->json([
             'message' => 'Deputado atualizado com sucesso',
-            'deputado' => $deputado,
+            'deputado' => $deputado->fresh(),
         ]);
     }
 
     /**
-     * Ativa/Desativa deputado
+     * Ativa/Desativa deputado. Desativar SUSPENDE o gabinete e revoga o acesso;
+     * reativar restaura o estado anterior do gabinete.
      */
-    public function toggleStatus(int $id)
+    public function toggleStatus(int $id, GabineteStateMachine $stateMachine)
     {
-        $deputado = Deputado::findOrFail($id);
+        $deputado = Deputado::with('gabinete')->findOrFail($id);
 
-        $deputado->ativo = ! $deputado->ativo;
-        $deputado->save();
+        $this->definirAtivacao($deputado, ! $deputado->ativo, $stateMachine);
 
         return response()->json([
             'message' => $deputado->ativo ? 'Deputado ativado' : 'Deputado desativado',
@@ -266,9 +269,45 @@ class DeputadoController extends Controller
     }
 
     /**
+     * Ativa/desativa via a máquina de estados do gabinete:
+     *  - desativar → suspende o gabinete (`suspensao = 'admin'`), que já
+     *    revoga os tokens Sanctum e espelha `deputados.ativo = false` numa
+     *    única transação atômica (GabineteStateMachine::suspender);
+     *  - ativar → limpa a suspensão e restaura `deputados.ativo = true`
+     *    (GabineteStateMachine::reativar).
+     *
+     * `deputados.ativo` não tem mais escrita manual aqui: a máquina de
+     * estados é o ÚNICO ponto de escrita dessa coluna a partir desta
+     * refatoração (Fase G). Sem gabinete (não deveria acontecer — invariante
+     * quebrada), cai no fallback de gravar `ativo` direto, sem suspensão.
+     */
+    private function definirAtivacao(Deputado $deputado, bool $ativar, GabineteStateMachine $stateMachine): void
+    {
+        $gabinete = $deputado->gabinete;
+
+        if (! $gabinete) {
+            $deputado->ativo = $ativar;
+            $deputado->save();
+
+            return;
+        }
+
+        if ($ativar) {
+            $stateMachine->reativar($gabinete);
+        } else {
+            $stateMachine->suspender($gabinete, 'admin');
+        }
+
+        // suspender()/reativar() gravam deputados.ativo via query builder (na
+        // relação), sem passar pelo atributo em memória deste $deputado — o
+        // refresh mantém a instância do caller consistente com o banco.
+        $deputado->refresh();
+    }
+
+    /**
      * Cria usuário admin para um deputado
      */
-    public function createAdminUser(Request $request, int $deputadoId)
+    public function createAdminUser(Request $request, int $deputadoId, OnboardingService $onboarding)
     {
         $deputado = Deputado::findOrFail($deputadoId);
 
@@ -283,15 +322,23 @@ class DeputadoController extends Controller
             'password.required' => 'A senha é obrigatória.',
         ]);
 
-        $user = User::create([
-            'deputado_id' => $deputado->id,
-            'name' => $validated['name'],
-            'email' => $validated['email'],
-            'password' => Hash::make($validated['password']),
-            'ativo' => true,
-        ]);
+        // Fluxo manual: garante um gabinete de cortesia ATIVO (idempotente) e
+        // cria o usuário admin dentro da mesma transação.
+        $user = DB::transaction(function () use ($deputado, $validated, $onboarding) {
+            $onboarding->garantirGabineteCortesia($deputado);
 
-        $user->assignRole('admin');
+            $user = User::create([
+                'deputado_id' => $deputado->id,
+                'name' => $validated['name'],
+                'email' => $validated['email'],
+                'password' => Hash::make($validated['password']),
+                'ativo' => true,
+            ]);
+
+            $user->assignRole('admin');
+
+            return $user;
+        });
 
         return response()->json([
             'message' => 'Usuário administrador criado com sucesso',

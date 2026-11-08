@@ -17,6 +17,7 @@ class CacheHelper
             "municipio_eleitoral_{$idMunicipio}_{$userId}",
             "municipio_estrutura_{$idMunicipio}_{$userId}",
             "municipio_historico_{$idMunicipio}_{$userId}",
+            "municipio_resumo_mapa_{$idMunicipio}_{$userId}",
         ];
 
         foreach ($keys as $key) {
@@ -52,6 +53,17 @@ class CacheHelper
     public static function invalidarExcelTemplate(int $userId): void
     {
         Cache::forget("excel_template_data_{$userId}");
+    }
+
+    /**
+     * Invalida o cache do mapa estratégico (lote, por deputado) — chave
+     * diferente das demais porque é agregada por deputado, não por usuário
+     * (EstrategiaController::mapa() é a mesma resposta para todo usuário do
+     * mesmo gabinete).
+     */
+    public static function invalidarMapaEstrategico(int $deputadoId): void
+    {
+        Cache::forget("mapa_estrategico_{$deputadoId}");
     }
 
     /**

@@ -6,10 +6,12 @@ use App\Models\Deputado;
 use App\Models\User;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Spatie\Permission\Models\Role;
+use Tests\Concerns\CriaGabineteDeTeste;
 use Tests\TestCase;
 
 class UserManagementControllerTest extends TestCase
 {
+    use CriaGabineteDeTeste;
     use DatabaseTransactions;
 
     private const SENHA_VALIDA = 'Senha@Forte1';
@@ -25,13 +27,17 @@ class UserManagementControllerTest extends TestCase
 
     private function criarDeputado(string $nome): Deputado
     {
-        return Deputado::create([
+        $deputado = Deputado::create([
             'titulo_eleitoral' => fake()->unique()->numerify('##########'),
             'nome' => $nome.' '.uniqid(),
             'partido' => 'AAA',
             'cargo' => 'deputado estadual',
             'ativo' => true,
         ]);
+
+        $this->criarGabineteCortesia($deputado);
+
+        return $deputado;
     }
 
     private function criarUsuarioComPapel(Deputado $deputado, string $papel): User

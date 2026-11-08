@@ -3,20 +3,29 @@
 namespace App\Http\Controllers;
 
 use App\Helpers\CacheHelper;
+use App\Http\Resources\MapaEstrategicoCollection;
 use App\Http\Resources\MunicipioPortifolioResource;
 use App\Models\Municipio;
 use App\Models\User;
+use App\Services\Estrategia\ClassificacaoEstrategicaService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 
 class EstrategiaController extends Controller
 {
+    public function __construct(
+        private ClassificacaoEstrategicaService $classificacaoService
+    ) {}
+
     /**
      * Corte mínimo de penetração eleitoral (votos / total de eleitores)
      * exigido para um município entrar na seleção automática de estratégia.
+     * Referencia diretamente ClassificacaoEstrategicaService::CORTE_MINIMO_PENETRACAO
+     * — mesmo valor também usado para classificar `status_estrategico`
+     * `critico`, evitando que os dois divirjam com o tempo.
      */
-    private const CORTE_MINIMO_PENETRACAO = 0.02;
+    private const CORTE_MINIMO_PENETRACAO = ClassificacaoEstrategicaService::CORTE_MINIMO_PENETRACAO;
 
     /**
      * Quantidade padrão de municípios retornados pela seleção automática
@@ -159,6 +168,26 @@ class EstrategiaController extends Controller
         return MunicipioPortifolioResource::collection($query->paginate($perPage));
     }
 
+    /**
+     * Lista leve (sem paginação) de todos os municípios do universo com o
+     * `status_estrategico` calculado para o deputado autenticado — usada
+     * para colorir o mapa da Bahia. Dataset pequeno (~417 no máximo);
+     * cacheado por deputado por 10 min, pois a query roda para o universo
+     * inteiro mesmo sendo barata por município.
+     */
+    public function mapa(Request $request)
+    {
+        $user = $request->user();
+
+        $municipios = Cache::remember(
+            "mapa_estrategico_{$user->deputado_id}",
+            600,
+            fn () => $this->classificacaoService->calcularEmLote($user->deputado)->values()
+        );
+
+        return new MapaEstrategicoCollection($municipios);
+    }
+
     public function update(Request $request)
     {
         $request->validate([
@@ -177,6 +206,7 @@ class EstrategiaController extends Controller
         $user->deputado->municipios()->sync($syncData);
 
         CacheHelper::invalidarTudo($user->id);
+        CacheHelper::invalidarMapaEstrategico($user->deputado_id);
 
         return response()->json([
             'message' => 'Estratégia atualizada com sucesso.',

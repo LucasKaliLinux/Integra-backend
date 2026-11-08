@@ -276,6 +276,7 @@ class EstrategiaLiderancaController extends Controller
             DB::commit();
 
             CacheHelper::invalidarMunicipio($idMunicipio, $request->user()->id);
+            CacheHelper::invalidarMapaEstrategico($user->deputado_id);
 
             return response()->json([
                 'message' => 'Lideranças políticas cadastradas com sucesso.',

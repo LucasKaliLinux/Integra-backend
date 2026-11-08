@@ -6,23 +6,29 @@ use App\Models\Deputado;
 use App\Models\User;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\DB;
+use Tests\Concerns\CriaGabineteDeTeste;
 use Tests\TestCase;
 
 class EstrategiaControllerTest extends TestCase
 {
+    use CriaGabineteDeTeste;
     use DatabaseTransactions;
 
     private const ANO_BASE = 2022;
 
     private function criarDeputado(string $nome): Deputado
     {
-        return Deputado::create([
+        $deputado = Deputado::create([
             'titulo_eleitoral' => fake()->unique()->numerify('##########'),
             'nome' => $nome.' '.uniqid(),
             'partido' => 'AAA',
             'cargo' => 'deputado estadual',
             'ativo' => true,
         ]);
+
+        $this->criarGabineteCortesia($deputado);
+
+        return $deputado;
     }
 
     private function criarUsuarioGabinete(Deputado $deputado, bool $ativo = true): User

@@ -34,7 +34,7 @@ class AcaoController extends Controller
             ->filter($request->all())
             ->sort($request->input('sort_by'), $request->input('sort_order'));
 
-        $perPage = min($request->input('per_page', 10), 20);
+        $perPage = min($request->input('per_page', 9), 20);
 
         $paginated = $query->paginate($perPage)->withQueryString();
 

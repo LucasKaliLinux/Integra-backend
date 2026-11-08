@@ -2,7 +2,7 @@
 
 namespace App\Models;
 
-// use Illuminate\Contracts\Auth\MustVerifyEmail;
+use Illuminate\Contracts\Auth\MustVerifyEmail;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
@@ -13,7 +13,7 @@ use Illuminate\Notifications\Notifiable;
 use Laravel\Sanctum\HasApiTokens;
 use Spatie\Permission\Traits\HasRoles;
 
-class User extends Authenticatable
+class User extends Authenticatable implements MustVerifyEmail
 {
     /** @use HasFactory<\Database\Factories\UserFactory> */
     use HasApiTokens, HasFactory, HasRoles, Notifiable, SoftDeletes;
@@ -57,9 +57,44 @@ class User extends Authenticatable
         ];
     }
 
+    /**
+     * Envia a verificação de e-mail de forma ENFILEIRADA (ShouldQueue), tirando o
+     * SMTP do caminho síncrono da request — mantém o tempo de resposta do
+     * /register uniforme entre os ramos (anti-enumeração por timing).
+     */
+    public function sendEmailVerificationNotification(): void
+    {
+        $this->notify(new \App\Notifications\VerifyEmailQueued);
+    }
+
+    /**
+     * Troca a notification nativa de redefinição de senha (em inglês) pela
+     * versão em português com a identidade visual do Integra. A URL continua
+     * vindo de ResetPassword::createUrlUsing, registrado no AppServiceProvider.
+     */
+    public function sendPasswordResetNotification($token)
+    {
+        $this->notify(new \App\Notifications\ResetPasswordNotification($token));
+    }
+
     public function deputado(): BelongsTo
     {
         return $this->belongsTo(Deputado::class);
+    }
+
+    /**
+     * Gabinete (tenant) do usuário, via deputado. Conveniência — o dono lógico
+     * do gabinete é o deputado, não o usuário. Prefira `->load('deputado.gabinete')`
+     * para evitar N+1.
+     */
+    public function gabinete(): ?Gabinete
+    {
+        return $this->deputado?->gabinete;
+    }
+
+    public function aceites(): HasMany
+    {
+        return $this->hasMany(Aceite::class);
     }
 
     public function acoes(): HasMany

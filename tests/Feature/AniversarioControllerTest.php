@@ -8,21 +8,27 @@ use App\Models\Lideranca;
 use App\Models\Municipio;
 use App\Models\User;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Tests\Concerns\CriaGabineteDeTeste;
 use Tests\TestCase;
 
 class AniversarioControllerTest extends TestCase
 {
+    use CriaGabineteDeTeste;
     use DatabaseTransactions;
 
     private function criarDeputado(string $nome): Deputado
     {
-        return Deputado::create([
+        $deputado = Deputado::create([
             'titulo_eleitoral' => fake()->unique()->numerify('##########'),
             'nome' => $nome.' '.uniqid(),
             'partido' => 'AAA',
             'cargo' => 'deputado estadual',
             'ativo' => true,
         ]);
+
+        $this->criarGabineteCortesia($deputado);
+
+        return $deputado;
     }
 
     private function criarLideranca(Deputado $deputado, User $user, string $nome, ?string $dataNascimento, string $alinhamento = 'aliado'): Lideranca

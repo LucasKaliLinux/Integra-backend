@@ -51,6 +51,7 @@ class LiderancaController extends Controller
         $lideranca->save();
 
         CacheHelper::invalidarMunicipio($lideranca->id_municipio, $request->user()->id);
+        CacheHelper::invalidarMapaEstrategico($lideranca->deputado_id);
 
         return new LiderancaResource($lideranca);
     }
@@ -100,6 +101,7 @@ class LiderancaController extends Controller
         }
 
         CacheHelper::invalidarMunicipio($lideranca->id_municipio, $request->user()->id);
+        CacheHelper::invalidarMapaEstrategico($lideranca->deputado_id);
 
         return new LiderancaResource($lideranca->fresh());
     }
@@ -112,6 +114,7 @@ class LiderancaController extends Controller
         $lideranca->delete();
 
         CacheHelper::invalidarMunicipio($lideranca->id_municipio, $request->user()->id);
+        CacheHelper::invalidarMapaEstrategico($lideranca->deputado_id);
 
         return response()->json(['message' => 'Deletado com sucesso']);
     }

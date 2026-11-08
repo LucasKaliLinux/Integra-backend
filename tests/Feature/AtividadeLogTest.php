@@ -10,10 +10,12 @@ use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Hash;
 use Spatie\Permission\Models\Role;
+use Tests\Concerns\CriaGabineteDeTeste;
 use Tests\TestCase;
 
 class AtividadeLogTest extends TestCase
 {
+    use CriaGabineteDeTeste;
     use DatabaseTransactions;
 
     protected function setUp(): void
@@ -26,13 +28,17 @@ class AtividadeLogTest extends TestCase
 
     private function criarDeputado(string $nome = 'Deputado Atividade'): Deputado
     {
-        return Deputado::create([
+        $deputado = Deputado::create([
             'titulo_eleitoral' => fake()->unique()->numerify('############'),
             'nome' => $nome.' '.uniqid(),
             'partido' => 'AAA',
             'cargo' => 'deputado estadual',
             'ativo' => true,
         ]);
+
+        $this->criarGabineteCortesia($deputado);
+
+        return $deputado;
     }
 
     private function criarUsuario(Deputado $deputado, string $role = 'admin', array $attrs = []): User
