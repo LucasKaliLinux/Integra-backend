@@ -10,10 +10,13 @@ use App\Http\Requests\SuperAdmin\RevisaoGabineteRequest;
 use App\Http\Resources\GabineteResource;
 use App\Models\ClaimAuditoria;
 use App\Models\Gabinete;
+use App\Notifications\TrialAprovado;
+use App\Notifications\TrialReprovado;
 use App\Services\Gabinete\GabineteStateMachine;
 use App\Services\Gabinete\TransicaoInvalidaException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Notification;
 
 class GabineteController extends Controller
 {
@@ -65,6 +68,7 @@ class GabineteController extends Controller
     public function aprovarTrial(Request $request, int $id)
     {
         $gabinete = Gabinete::findOrFail($id);
+        $antes = $gabinete->status;
 
         try {
             $this->stateMachine->aprovarTrial(
@@ -76,6 +80,14 @@ class GabineteController extends Controller
             return response()->json(['message' => $e->getMessage()], 422);
         }
 
+        // Guarda de idempotência: só notifica na transição REAL para Trial
+        // (pós-commit, já que transicionar() comita internamente). aprovarTrial
+        // já é blindado por exceção contra reconcessão, mas a guarda mantém o
+        // mesmo contrato de reprovarTrial e evita e-mail em NO-OP de mesmo status.
+        if ($antes !== GabineteStatus::Trial && $gabinete->status === GabineteStatus::Trial) {
+            $this->notificarAdmins($gabinete, new TrialAprovado($gabinete));
+        }
+
         return response()->json([
             'message' => 'Trial aprovado.',
             'gabinete' => new GabineteResource($gabinete->refresh()),
@@ -85,6 +97,7 @@ class GabineteController extends Controller
     public function reprovarTrial(Request $request, int $id)
     {
         $gabinete = Gabinete::findOrFail($id);
+        $antes = $gabinete->status;
 
         try {
             $this->stateMachine->reprovarTrial($gabinete, $request->user()->id);
@@ -92,10 +105,32 @@ class GabineteController extends Controller
             return response()->json(['message' => $e->getMessage()], 422);
         }
 
+        // Guarda de idempotência OBRIGATÓRIA: reprovarTrial chamado 2x cai no
+        // early-return NO-OP da state machine (mesmo status, sem exceção). Sem
+        // esta guarda, o 2º clique reenviaria o e-mail. Só notifica na transição
+        // REAL de um status anterior para ReprovadoTrial (pós-commit).
+        if ($antes !== GabineteStatus::ReprovadoTrial && $gabinete->status === GabineteStatus::ReprovadoTrial) {
+            $this->notificarAdmins($gabinete, new TrialReprovado);
+        }
+
         return response()->json([
             'message' => 'Trial reprovado.',
             'gabinete' => new GabineteResource($gabinete->refresh()),
         ]);
+    }
+
+    /**
+     * Notifica os administradores (papel `admin`) do gabinete. Destinatário é o
+     * admin — nunca o Deputado (não é notifiable) nem broadcast à equipe toda.
+     * Itera para cobrir o caso de 2 admins (normalmente 1).
+     */
+    private function notificarAdmins(Gabinete $gabinete, $notification): void
+    {
+        $admins = $gabinete->usuarios()->role('admin')->get();
+
+        if ($admins->isNotEmpty()) {
+            Notification::send($admins, $notification);
+        }
     }
 
     /**
