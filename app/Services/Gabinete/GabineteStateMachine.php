@@ -6,10 +6,8 @@ use App\Enums\GabinetePlano;
 use App\Enums\GabineteStatus;
 use App\Enums\RevisaoInterna;
 use App\Models\Gabinete;
-use App\Services\Asaas\AsaasNaoConfiguradoException;
 use App\Services\Asaas\AsaasService;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Log;
 
 /**
  * Máquina de estados do Gabinete. TODA mudança de `status` deve passar por aqui
@@ -319,7 +317,10 @@ class GabineteStateMachine
             }
 
             if ($tipo === 'fraude') {
-                $this->cancelarAssinaturaSeguro($gabinete);
+                $this->asaas->cancelarAssinaturaSeguro(
+                    $gabinete->gateway_subscription_id,
+                    ['gabinete_id' => $gabinete->id, 'contexto' => 'suspensao_fraude'],
+                );
             }
 
             return $gabinete;
@@ -345,31 +346,5 @@ class GabineteStateMachine
 
             return $gabinete;
         });
-    }
-
-    /**
-     * Cancelamento best-effort da assinatura no Asaas ao suspender por fraude.
-     * Não bloqueia a suspensão local se o cancelamento remoto falhar; a
-     * reconciliação/retentativa trata depois (mesma lógica que já existia em
-     * GabineteController::cancelarAssinaturaSeguro).
-     */
-    private function cancelarAssinaturaSeguro(Gabinete $gabinete): void
-    {
-        if (! $gabinete->gateway_subscription_id) {
-            return;
-        }
-
-        try {
-            $this->asaas->cancelarAssinatura($gabinete->gateway_subscription_id);
-        } catch (AsaasNaoConfiguradoException $e) {
-            Log::warning('Asaas não configurado ao cancelar assinatura por fraude.', [
-                'gabinete_id' => $gabinete->id,
-            ]);
-        } catch (\Throwable $e) {
-            Log::error('Falha ao cancelar assinatura no Asaas.', [
-                'gabinete_id' => $gabinete->id,
-                'erro' => $e->getMessage(),
-            ]);
-        }
     }
 }

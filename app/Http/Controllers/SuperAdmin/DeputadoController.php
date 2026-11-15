@@ -5,6 +5,7 @@ namespace App\Http\Controllers\SuperAdmin;
 use App\Http\Controllers\Controller;
 use App\Models\Deputado;
 use App\Models\User;
+use App\Services\Gabinete\DeputadoDeletionService;
 use App\Services\Gabinete\GabineteStateMachine;
 use App\Services\Onboarding\OnboardingService;
 use Illuminate\Http\Request;
@@ -302,6 +303,26 @@ class DeputadoController extends Controller
         // relação), sem passar pelo atributo em memória deste $deputado — o
         // refresh mantém a instância do caller consistente com o banco.
         $deputado->refresh();
+    }
+
+    /**
+     * HARD delete do deputado e de todo o agregado (gabinete, usuários, ações,
+     * lideranças, imports/exports, etc.). Definitivo — libera o
+     * `titulo_eleitoral` (UNIQUE) para um novo claim. A orquestração
+     * transacional (tokens, Asaas, arquivos, log forense, cascata) fica no
+     * DeputadoDeletionService.
+     */
+    public function destroy(Request $request, int $id, DeputadoDeletionService $deletionService)
+    {
+        $deputado = Deputado::findOrFail($id);
+
+        $this->authorize('delete', $deputado);
+
+        $deletionService->excluir($deputado, $request->user());
+
+        return response()->json([
+            'message' => 'Deputado excluído.',
+        ]);
     }
 
     /**

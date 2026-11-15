@@ -293,6 +293,7 @@ Route::middleware(['auth:sanctum', 'active'])->group(function () {
             Route::get('/{id}', [DeputadoController::class, 'show']);
             Route::put('/{id}', [DeputadoController::class, 'update']);
             Route::patch('/{id}/toggle-status', [DeputadoController::class, 'toggleStatus']);
+            Route::delete('/{id}', [DeputadoController::class, 'destroy']);
             Route::post('/{id}/create-admin', [DeputadoController::class, 'createAdminUser']);
 
             // Log de Atividades (inteligência de uso do gabinete)

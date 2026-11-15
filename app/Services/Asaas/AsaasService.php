@@ -5,6 +5,7 @@ namespace App\Services\Asaas;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 
 /**
  * Cliente do gateway Asaas. Lê TODAS as credenciais de config/services.php
@@ -127,6 +128,32 @@ class AsaasService
     public function cancelarAssinatura(string $id): array
     {
         return $this->processar($this->client()->delete("/subscriptions/{$id}"));
+    }
+
+    /**
+     * Cancelamento BEST-EFFORT da assinatura: NO-OP sem assinatura; engole falha
+     * do gateway apenas logando, para que a operação LOCAL que o chama
+     * (suspensão por fraude, exclusão de deputado) nunca seja bloqueada por
+     * indisponibilidade/descompasso do Asaas — reconciliável depois.
+     *
+     * Ponto ÚNICO desse try/catch: tanto a GabineteStateMachine quanto o
+     * DeputadoDeletionService delegam aqui em vez de duplicar a lógica.
+     *
+     * @param  array<string, mixed>  $contexto  metadados para o log (ex.: gabinete_id)
+     */
+    public function cancelarAssinaturaSeguro(?string $subscriptionId, array $contexto = []): void
+    {
+        if (! $subscriptionId) {
+            return;
+        }
+
+        try {
+            $this->cancelarAssinatura($subscriptionId);
+        } catch (AsaasNaoConfiguradoException $e) {
+            Log::warning('Asaas não configurado ao cancelar assinatura.', $contexto);
+        } catch (\Throwable $e) {
+            Log::error('Falha ao cancelar assinatura no Asaas.', $contexto + ['erro' => $e->getMessage()]);
+        }
     }
 
     /**
