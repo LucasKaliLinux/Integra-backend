@@ -25,6 +25,7 @@ use App\Http\Controllers\Onboarding\RegisterController;
 use App\Http\Controllers\Onboarding\SolicitacaoAcessoController;
 use App\Http\Controllers\Onboarding\TermoVigenteController;
 use App\Http\Controllers\ProfileController;
+use App\Http\Controllers\RadarController;
 use App\Http\Controllers\SuperAdmin\AtividadeController;
 use App\Http\Controllers\SuperAdmin\CargoController;
 use App\Http\Controllers\SuperAdmin\CategoriaInvestimentoController;
@@ -145,6 +146,9 @@ Route::middleware(['auth:sanctum', 'active'])->group(function () {
             Route::get('/me/dashboard', [AuthController::class, 'dashboard']);
             Route::get('/me/aniversarios', [AniversarioController::class, 'index']);
             Route::get('/me/aniversarios/municipios', [AniversarioMunicipioController::class, 'index']);
+
+            // Radar de Notícias: feed escopado pelo deputado do usuário.
+            Route::get('/me/radar', [RadarController::class, 'index']);
         });
 
         // Gestão de equipe é OPERACIONAL: exige gabinete com acesso liberado

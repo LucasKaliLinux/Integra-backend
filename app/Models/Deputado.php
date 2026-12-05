@@ -64,6 +64,11 @@ class Deputado extends Model
         )->withPivot('user_id');
     }
 
+    public function termosRadar(): HasMany
+    {
+        return $this->hasMany(DeputadoTermoRadar::class);
+    }
+
     public function atividadeLogs(): HasMany
     {
         return $this->hasMany(AtividadeLog::class);

@@ -16,3 +16,6 @@ Schedule::command('trials:expirar')->dailyAt('03:00');
 
 // Onboarding: remove diariamente os pré-cadastros abandonados (libera o e-mail).
 Schedule::command('onboarding:limpar-pre-cadastros')->dailyAt('03:30');
+
+// Radar de Notícias: coleta síncrona dos feeds RSS (cron do Hostinger).
+Schedule::command('radar:coletar')->hourly()->withoutOverlapping();
