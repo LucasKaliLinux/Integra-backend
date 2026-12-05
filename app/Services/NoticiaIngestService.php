@@ -6,10 +6,10 @@ use App\Models\Deputado;
 use App\Models\Noticia;
 use App\Models\NoticiaRelevancia;
 use App\Models\RadarFonte;
+use App\Support\SafeHttpGuard;
 use Carbon\Carbon;
 use Closure;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
@@ -23,18 +23,13 @@ use Illuminate\Support\Str;
  * poucas notícias que casaram.
  *
  * NOTA DE SEGURANÇA (SSRF): url_feed/url_site vêm do admin e a escada de imagem
- * abre a própria página do artigo. A validação de URL aqui é MÍNIMA (só exige
- * http/https). A validação robusta (bloqueio de IPs/hosts internos, limite de
- * tamanho de resposta, etc.) é responsabilidade do agente de segurança.
+ * abre a própria página do artigo (URLs que vêm do CONTEÚDO da fonte). Todo
+ * fetch de saída passa por {@see SafeHttpGuard} — validação de URL, bloqueio de
+ * IPs internos/reservados, pinning do IP resolvido, revalidação de redirects e
+ * teto de tamanho de resposta.
  */
 class NoticiaIngestService
 {
-    private const USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36';
-
-    private const TIMEOUT = 12;
-
-    private const CONNECT_TIMEOUT = 6;
-
     private const MIN_TERMO = 4;
 
     private const RESUMO_MAX = 300;
@@ -161,6 +156,12 @@ class NoticiaIngestService
             $stats['itens_lidos']++;
 
             if ($item['titulo'] === '' || $item['url'] === '') {
+                continue;
+            }
+
+            // XSS armazenado: o link do item vira url_canonica (usada como href
+            // no frontend). Só http/https — descarta javascript:/data: etc.
+            if (! SafeHttpGuard::schemeValido($item['url'])) {
                 continue;
             }
 
@@ -351,35 +352,25 @@ class NoticiaIngestService
     // HTTP
     // ------------------------------------------------------------------
 
+    /**
+     * Busca o corpo de uma URL com o guard anti-SSRF {@see SafeHttpGuard}.
+     * Devolve null para corpo vazio; lança SafeHttpException (RuntimeException)
+     * em recusa de segurança ou erro HTTP — os chamadores já tratam \Throwable.
+     */
     private function buscar(string $url): ?string
     {
-        if (! $this->urlPermitida($url)) {
-            return null;
-        }
-
-        $resp = Http::withHeaders(['User-Agent' => self::USER_AGENT])
-            ->timeout(self::TIMEOUT)
-            ->connectTimeout(self::CONNECT_TIMEOUT)
-            ->get($url);
-
-        if (! $resp->successful()) {
-            throw new \RuntimeException("HTTP {$resp->status()} em {$url}");
-        }
-
-        $body = $resp->body();
+        $body = SafeHttpGuard::fetch($url);
 
         return $body === '' ? null : $body;
     }
 
     /**
-     * Validação MÍNIMA (anti-SSRF robusto fica para o agente de segurança):
-     * apenas http/https.
+     * Esquema http/https (pré-filtro barato). A blindagem completa fica no
+     * {@see SafeHttpGuard}, aplicada no fetch real.
      */
     private function urlPermitida(string $url): bool
     {
-        $scheme = strtolower((string) parse_url($url, PHP_URL_SCHEME));
-
-        return in_array($scheme, ['http', 'https'], true);
+        return SafeHttpGuard::schemeValido($url);
     }
 
     // ------------------------------------------------------------------

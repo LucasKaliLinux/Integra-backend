@@ -8,6 +8,8 @@ use App\Models\NoticiaRelevancia;
 use App\Models\RadarFonte;
 use App\Models\User;
 use App\Services\NoticiaIngestService;
+use App\Support\SafeHttpException;
+use App\Support\SafeHttpGuard;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -311,6 +313,95 @@ XML;
     // ------------------------------------------------------------------
     // Recência
     // ------------------------------------------------------------------
+
+    // ------------------------------------------------------------------
+    // Blindagem anti-SSRF (SafeHttpGuard)
+    // ------------------------------------------------------------------
+
+    public function test_guard_recusa_loopback_literal(): void
+    {
+        Http::fake(); // ativa o modo fake; literais ainda são validados.
+
+        $this->expectException(SafeHttpException::class);
+        SafeHttpGuard::fetch('http://127.0.0.1/');
+    }
+
+    public function test_guard_recusa_endereco_de_metadata(): void
+    {
+        Http::fake();
+
+        $this->expectException(SafeHttpException::class);
+        SafeHttpGuard::fetch('http://169.254.169.254/latest/meta-data/');
+    }
+
+    public function test_guard_recusa_host_que_resolve_para_ip_privado(): void
+    {
+        // Sem Http::fake: 'localhost' resolve para 127.0.0.1 e é bloqueado ANTES
+        // de qualquer conexão de rede.
+        $this->expectException(SafeHttpException::class);
+        SafeHttpGuard::fetch('http://localhost/qualquer');
+    }
+
+    public function test_guard_recusa_redirect_para_ip_interno(): void
+    {
+        // Host externo (fake) responde 302 apontando para endereço interno; o
+        // guard revalida o salto e recusa o destino.
+        Http::fake([
+            'portal-externo.test/*' => Http::response('', 302, [
+                'Location' => 'http://169.254.169.254/latest/meta-data/',
+            ]),
+        ]);
+
+        $this->expectException(SafeHttpException::class);
+        SafeHttpGuard::fetch('http://portal-externo.test/artigo');
+    }
+
+    public function test_item_com_link_javascript_e_descartado(): void
+    {
+        $deputado = $this->criarDeputado('Deputado Radar');
+        $user = User::factory()->create(['deputado_id' => $deputado->id, 'ativo' => true]);
+        $codigoMunicipio = $this->criarMunicipio('Zorgnopolis');
+        $deputado->municipios()->attach($codigoMunicipio, ['user_id' => $user->id]);
+
+        $fonte = $this->criarFonte();
+
+        // Item 1: link javascript: (casaria pelo município) -> DESCARTADO.
+        // Item 2: link http legítimo -> persistido.
+        $rss = <<<'XML'
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>Veículo de Teste</title>
+    <item>
+      <title>Prefeitura de Zorgnopolis anuncia obras (payload)</title>
+      <link>javascript:alert(document.cookie)</link>
+      <description>XSS armazenado.</description>
+      <pubDate>Tue, 01 Dec 2026 10:00:00 +0000</pubDate>
+    </item>
+    <item>
+      <title>Prefeitura de Zorgnopolis inaugura escola</title>
+      <link>https://radar-teste.local/noticia/zorgnopolis-escola</link>
+      <description>Obra legítima.</description>
+      <pubDate>Tue, 01 Dec 2026 09:00:00 +0000</pubDate>
+    </item>
+  </channel>
+</rss>
+XML;
+
+        Http::fake([self::FEED_URL => Http::response($rss, 200)]);
+
+        $stats = app(NoticiaIngestService::class)->coletar($fonte->id);
+
+        $this->assertSame(2, $stats['itens_lidos']);
+        $this->assertSame(1, $stats['itens_casados']);
+
+        $this->assertDatabaseMissing('noticias', [
+            'url_canonica' => 'javascript:alert(document.cookie)',
+        ]);
+        $this->assertDatabaseHas('noticias', [
+            'url_canonica' => 'https://radar-teste.local/noticia/zorgnopolis-escola',
+        ]);
+    }
 
     public function test_noticia_antiga_e_cortada_pela_recencia(): void
     {

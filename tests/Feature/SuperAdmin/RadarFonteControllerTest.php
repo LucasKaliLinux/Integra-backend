@@ -225,6 +225,53 @@ XML;
             ->assertJsonValidationErrors('url_site');
     }
 
+    public function test_store_sem_feed_nao_vaza_detalhe_interno_no_erro(): void
+    {
+        $this->autenticarSuperAdmin();
+
+        // Tudo responde HTML sem feed -> auto-descoberta falha -> 422.
+        Http::fake(['*' => Http::response('<html>sem feed aqui</html>', 200)]);
+
+        $resp = $this->postJson('/api/super-admin/radar/fontes', [
+            'url_site' => 'https://sem-feed-algum.local',
+        ]);
+
+        $resp->assertStatus(422)
+            ->assertJsonPath('message', 'Não foi possível descobrir o feed desta fonte. Informe a URL do feed manualmente.');
+        $this->assertArrayNotHasKey('detalhe', $resp->json());
+    }
+
+    public function test_preview_nao_vaza_detalhe_interno_no_erro(): void
+    {
+        $this->autenticarSuperAdmin();
+
+        Http::fake([
+            'https://sem-feed.local/feed/' => Http::response('<html>sem feed</html>', 200),
+        ]);
+
+        $resp = $this->postJson('/api/super-admin/radar/fontes/preview', [
+            'url_site' => 'https://sem-feed.local',
+            'url_feed' => 'https://sem-feed.local/feed/',
+        ]);
+
+        $resp->assertStatus(422)
+            ->assertJsonPath('message', 'Não foi possível validar o feed desta fonte.');
+        $this->assertArrayNotHasKey('detalhe', $resp->json());
+    }
+
+    public function test_busca_escapa_curingas_do_like(): void
+    {
+        $this->autenticarSuperAdmin();
+
+        $this->criarFonte(['nome' => 'Portal Alfa']);
+        $this->criarFonte(['nome' => 'Portal Beta']);
+
+        // "%" deve ser tratado como literal — não pode casar tudo.
+        $this->getJson('/api/super-admin/radar/fontes?search=%25')
+            ->assertOk()
+            ->assertJsonCount(0, 'data');
+    }
+
     public function test_nega_acesso_a_usuario_sem_role_super_admin(): void
     {
         Role::firstOrCreate(['name' => 'admin', 'guard_name' => 'web']);

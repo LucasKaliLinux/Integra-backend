@@ -9,6 +9,7 @@ use App\Http\Resources\RadarFonteResource;
 use App\Models\RadarFonte;
 use App\Services\NoticiaIngestService;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\Rule;
 
 /**
@@ -34,7 +35,9 @@ class RadarFonteController extends Controller
         $query = RadarFonte::query()->withCount('noticias');
 
         if ($request->filled('search')) {
-            $termo = $request->string('search');
+            // Escapa os curingas do LIKE (\ % _) para que o termo seja tratado
+            // como literal — evita varredura ampla e DoS por "%".
+            $termo = str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], (string) $request->string('search'));
             $query->where(function ($q) use ($termo) {
                 $q->where('nome', 'like', "%{$termo}%")
                     ->orWhere('dominio', 'like', "%{$termo}%")
@@ -86,9 +89,13 @@ class RadarFonteController extends Controller
             try {
                 $info = $this->ingest->inspecionar($dados['url_site']);
             } catch (\Throwable $e) {
+                Log::warning('Radar: falha ao descobrir feed na criação de fonte', [
+                    'url_site' => $dados['url_site'],
+                    'erro' => $e->getMessage(),
+                ]);
+
                 return response()->json([
                     'message' => 'Não foi possível descobrir o feed desta fonte. Informe a URL do feed manualmente.',
-                    'detalhe' => $e->getMessage(),
                 ], 422);
             }
 
@@ -184,9 +191,14 @@ class RadarFonteController extends Controller
                 $validated['url_feed'] ?? null,
             );
         } catch (\Throwable $e) {
+            Log::warning('Radar: falha ao validar feed no preview de fonte', [
+                'url_site' => $validated['url_site'],
+                'url_feed' => $validated['url_feed'] ?? null,
+                'erro' => $e->getMessage(),
+            ]);
+
             return response()->json([
                 'message' => 'Não foi possível validar o feed desta fonte.',
-                'detalhe' => $e->getMessage(),
             ], 422);
         }
 
