@@ -11,6 +11,7 @@ class AcaoMunicipioResource extends JsonResource
         return [
             'id' => $this->id,
             'titulo' => $this->titulo, // ⬅️ MUDOU
+            'numero_sei' => $this->numero_sei,
             'tipo' => $this->tipoAcao?->nome ?? 'N/A', // ⬅️ MUDOU
             'categoria' => $this->categoriaInvestimento?->nome ?? 'N/A',
             'orgao' => $this->orgao?->sigla ?? $this->orgao?->nome ?? 'N/A',

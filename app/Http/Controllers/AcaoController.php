@@ -21,6 +21,7 @@ class AcaoController extends Controller
             ->select([
                 'id',
                 'titulo',
+                'numero_sei',
                 'id_municipio',
                 'orgao_governo_id',
                 'categoria_investimento_id',
@@ -230,6 +231,7 @@ class AcaoController extends Controller
             'orgao:id,tipo_orgao_id,nome,sigla',
             'categoriaInvestimento:id,nome',
             'status:id,nome,slug',
+            'liderancas:id,nome',
         ];
     }
 
@@ -252,6 +254,7 @@ class AcaoController extends Controller
             'id' => $acao->id,
             'governo' => $acao->orgao->tipoOrgao->esferaGoverno->nome ?? '-',
             'titulo' => $acao->titulo,
+            'numero_sei' => $acao->numero_sei,
             'orgao' => $acao->orgao->sigla ?? $acao->orgao->nome ?? '-',
             'categoria' => $acao->categoriaInvestimento->nome ?? '-',
             'municipio' => $acao->municipio->nome ?? '-',
@@ -259,6 +262,10 @@ class AcaoController extends Controller
             'ano' => $acao->ano,
             'status' => $acao->status->nome ?? '-',
             'observacao' => $acao->observacao,
+            'liderancas' => $acao->liderancas->map(fn ($lideranca) => [
+                'id' => $lideranca->id,
+                'nome' => $lideranca->nome,
+            ])->values(),
             'instrumento_path' => $acao->instrumento_path ? md5($acao->instrumento_path) : null,
         ];
     }

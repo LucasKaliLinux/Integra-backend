@@ -396,6 +396,7 @@ class EstrategiaMunicipioController extends Controller
             ->select([
                 'id',
                 'titulo',
+                'numero_sei',
                 'tipo_acao_id',
                 'categoria_investimento_id',
                 'orgao_governo_id',
