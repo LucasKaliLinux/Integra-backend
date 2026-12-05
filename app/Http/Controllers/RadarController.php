@@ -22,6 +22,15 @@ class RadarController extends Controller
                 $q->where('deputado_id', $deputadoId)
                     ->where('status', '!=', 'descartada');
             })
+            // Guard de recência: além do corte no ingest, defende contra linhas
+            // antigas pré-existentes. Notícia sem data é mantida (consistente
+            // com a ingestão). Janela <= 0 desliga o corte.
+            ->when($this->cortePorRecencia(), function ($q, $corte) {
+                $q->where(function ($sub) use ($corte) {
+                    $sub->whereNull('publicado_em')
+                        ->orWhere('publicado_em', '>=', $corte);
+                });
+            })
             ->with([
                 'relevancias' => function ($q) use ($deputadoId) {
                     $q->where('deputado_id', $deputadoId)
@@ -37,5 +46,16 @@ class RadarController extends Controller
         $paginated = $query->paginate($perPage)->withQueryString();
 
         return NoticiaResource::collection($paginated);
+    }
+
+    /**
+     * Data de corte da janela de recência (config radar.recencia_meses), ou
+     * null quando o corte está desligado (janela <= 0).
+     */
+    private function cortePorRecencia(): ?\Illuminate\Support\Carbon
+    {
+        $meses = (int) config('radar.recencia_meses', 12);
+
+        return $meses > 0 ? now()->subMonths($meses) : null;
     }
 }

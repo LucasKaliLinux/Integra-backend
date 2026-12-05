@@ -7,6 +7,9 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class RadarFonte extends Model
 {
+    /** Valores aceitos na coluna enum `abrangencia`. */
+    public const ABRANGENCIAS = ['municipal', 'regional', 'estadual', 'nacional'];
+
     protected $table = 'radar_fontes';
 
     protected $fillable = [

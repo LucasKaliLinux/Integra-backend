@@ -202,4 +202,166 @@ XML;
     {
         $this->getJson('/api/me/radar')->assertStatus(401);
     }
+
+    // ------------------------------------------------------------------
+    // Match de município v2 (nomes ambíguos exigem contexto municipal)
+    // ------------------------------------------------------------------
+
+    public function test_municipio_ambiguo_sem_contexto_nao_casa_mas_com_contexto_casa(): void
+    {
+        $deputado = $this->criarDeputado('Deputado Radar');
+        $user = User::factory()->create(['deputado_id' => $deputado->id, 'ativo' => true]);
+        $codigoMunicipio = $this->criarMunicipio('Castro Alves');
+        $deputado->municipios()->attach($codigoMunicipio, ['user_id' => $user->id]);
+
+        $fonte = $this->criarFonte();
+
+        // Item 1: "Teatro Castro Alves" (sem contexto municipal) -> NÃO casa.
+        // Item 2: "Prefeitura de Castro Alves" -> casa.
+        $rss = <<<'XML'
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>Veículo de Teste</title>
+    <item>
+      <title>Teatro Castro Alves recebe grande show nesta sexta</title>
+      <link>https://radar-teste.local/noticia/teatro-castro-alves</link>
+      <description>Evento cultural em Salvador.</description>
+      <pubDate>Tue, 01 Dec 2026 10:00:00 +0000</pubDate>
+    </item>
+    <item>
+      <title>Prefeitura de Castro Alves anuncia novas obras</title>
+      <link>https://radar-teste.local/noticia/prefeitura-castro-alves</link>
+      <description>Investimentos na cidade.</description>
+      <pubDate>Tue, 01 Dec 2026 09:00:00 +0000</pubDate>
+    </item>
+  </channel>
+</rss>
+XML;
+
+        Http::fake([self::FEED_URL => Http::response($rss, 200)]);
+
+        $stats = app(NoticiaIngestService::class)->coletar($fonte->id);
+
+        $this->assertSame(2, $stats['itens_lidos']);
+        $this->assertSame(1, $stats['itens_casados']);
+        $this->assertSame(1, $stats['noticias_novas']);
+
+        // O teatro NÃO gerou notícia.
+        $this->assertDatabaseMissing('noticias', [
+            'url_canonica' => 'https://radar-teste.local/noticia/teatro-castro-alves',
+        ]);
+        // A prefeitura gerou.
+        $this->assertDatabaseHas('noticias', [
+            'url_canonica' => 'https://radar-teste.local/noticia/prefeitura-castro-alves',
+        ]);
+
+        $relevancia = NoticiaRelevancia::where('deputado_id', $deputado->id)->sole();
+        $this->assertSame('municipio', $relevancia->tipo_match);
+        $this->assertSame('Castro Alves', $relevancia->termo);
+    }
+
+    public function test_municipio_curto_so_casa_com_conector_municipal(): void
+    {
+        $deputado = $this->criarDeputado('Deputado Radar');
+        $user = User::factory()->create(['deputado_id' => $deputado->id, 'ativo' => true]);
+        $codigoMunicipio = $this->criarMunicipio('Laje');
+        $deputado->municipios()->attach($codigoMunicipio, ['user_id' => $user->id]);
+
+        $fonte = $this->criarFonte();
+
+        // Item 1: "laje de concreto" (sem contexto) -> NÃO casa.
+        // Item 2: "Prefeitura de Laje" -> casa (conector municipal).
+        $rss = <<<'XML'
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>Veículo de Teste</title>
+    <item>
+      <title>Veículo para em cima de laje de concreto na rodovia</title>
+      <link>https://radar-teste.local/noticia/laje-concreto</link>
+      <description>Acidente sem feridos.</description>
+      <pubDate>Tue, 01 Dec 2026 10:00:00 +0000</pubDate>
+    </item>
+    <item>
+      <title>Prefeitura de Laje inaugura nova escola municipal</title>
+      <link>https://radar-teste.local/noticia/prefeitura-laje</link>
+      <description>Obra entregue nesta semana.</description>
+      <pubDate>Tue, 01 Dec 2026 09:00:00 +0000</pubDate>
+    </item>
+  </channel>
+</rss>
+XML;
+
+        Http::fake([self::FEED_URL => Http::response($rss, 200)]);
+
+        $stats = app(NoticiaIngestService::class)->coletar($fonte->id);
+
+        $this->assertSame(2, $stats['itens_lidos']);
+        $this->assertSame(1, $stats['itens_casados']);
+
+        $this->assertDatabaseMissing('noticias', [
+            'url_canonica' => 'https://radar-teste.local/noticia/laje-concreto',
+        ]);
+        $this->assertDatabaseHas('noticias', [
+            'url_canonica' => 'https://radar-teste.local/noticia/prefeitura-laje',
+        ]);
+    }
+
+    // ------------------------------------------------------------------
+    // Recência
+    // ------------------------------------------------------------------
+
+    public function test_noticia_antiga_e_cortada_pela_recencia(): void
+    {
+        config(['radar.recencia_meses' => 12]);
+
+        $deputado = $this->criarDeputado('Deputado Radar');
+        $user = User::factory()->create(['deputado_id' => $deputado->id, 'ativo' => true]);
+        $codigoMunicipio = $this->criarMunicipio('Zorgnopolis');
+        $deputado->municipios()->attach($codigoMunicipio, ['user_id' => $user->id]);
+
+        $fonte = $this->criarFonte();
+
+        $recente = now()->subDays(10)->toRssString();
+        $antiga = \Carbon\Carbon::create(2018, 1, 1, 10)->toRssString();
+
+        // Item 1: recente -> entra. Item 2: 2018 -> cortado pela recência.
+        $rss = <<<XML
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>Veículo de Teste</title>
+    <item>
+      <title>Prefeitura de Zorgnopolis anuncia obras recentes</title>
+      <link>https://radar-teste.local/noticia/zorgnopolis-recente</link>
+      <description>Nova obra.</description>
+      <pubDate>{$recente}</pubDate>
+    </item>
+    <item>
+      <title>Prefeitura de Zorgnopolis anunciou obras em 2018</title>
+      <link>https://radar-teste.local/noticia/zorgnopolis-2018</link>
+      <description>Matéria antiga.</description>
+      <pubDate>{$antiga}</pubDate>
+    </item>
+  </channel>
+</rss>
+XML;
+
+        Http::fake([self::FEED_URL => Http::response($rss, 200)]);
+
+        $stats = app(NoticiaIngestService::class)->coletar($fonte->id);
+
+        $this->assertSame(2, $stats['itens_lidos']);
+        $this->assertSame(1, $stats['itens_antigos']);
+        $this->assertSame(1, $stats['itens_casados']);
+        $this->assertSame(1, $stats['noticias_novas']);
+
+        $this->assertDatabaseHas('noticias', [
+            'url_canonica' => 'https://radar-teste.local/noticia/zorgnopolis-recente',
+        ]);
+        $this->assertDatabaseMissing('noticias', [
+            'url_canonica' => 'https://radar-teste.local/noticia/zorgnopolis-2018',
+        ]);
+    }
 }

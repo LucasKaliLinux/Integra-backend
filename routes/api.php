@@ -37,6 +37,7 @@ use App\Http\Controllers\SuperAdmin\GabineteController;
 use App\Http\Controllers\SuperAdmin\MunicipioController;
 use App\Http\Controllers\SuperAdmin\NotificacaoController;
 use App\Http\Controllers\SuperAdmin\OrgaoGovernoController;
+use App\Http\Controllers\SuperAdmin\RadarFonteController;
 use App\Http\Controllers\SuperAdmin\SolicitacaoAcessoController as SuperSolicitacaoAcessoController;
 use App\Http\Controllers\SuperAdmin\StatusAcaoController;
 use App\Http\Controllers\SuperAdmin\StatusController;
@@ -303,6 +304,17 @@ Route::middleware(['auth:sanctum', 'active'])->group(function () {
             // Log de Atividades (inteligência de uso do gabinete)
             Route::get('/{id}/atividades', [AtividadeController::class, 'index']);
             Route::get('/{id}/atividades/timeline', [AtividadeController::class, 'timeline']);
+        });
+
+        // Radar de Notícias — catálogo GLOBAL de fontes/feeds RSS.
+        Route::prefix('radar/fontes')->group(function () {
+            Route::get('/', [RadarFonteController::class, 'index']);
+            Route::post('/', [RadarFonteController::class, 'store']);
+            Route::post('/preview', [RadarFonteController::class, 'preview']);
+            Route::get('/{id}', [RadarFonteController::class, 'show']);
+            Route::put('/{id}', [RadarFonteController::class, 'update']);
+            Route::patch('/{id}/toggle', [RadarFonteController::class, 'toggle']);
+            Route::delete('/{id}', [RadarFonteController::class, 'destroy']);
         });
 
         // Notificações
