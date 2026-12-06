@@ -8,6 +8,7 @@ use App\Http\Requests\StoreAcaoRequest;
 use App\Http\Requests\UpdateAcaoRequest;
 use App\Http\Resources\AcaoResource;
 use App\Models\Acao;
+use App\Services\FeedService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -71,6 +72,9 @@ class AcaoController extends Controller
         // Recarregar após transação
         $acao->load($this->detailRelations());
 
+        // Feed da equipe (append-only, à prova de falha) — após o commit.
+        FeedService::registrar('criar', 'acao', $acao->id, (string) $acao->titulo);
+
         return new AcaoResource($acao);
     }
 
@@ -90,6 +94,10 @@ class AcaoController extends Controller
         $data = $request->validated();
         unset($data['observacao_mudanca']);
 
+        // Snapshot do status ANTES da atualização para detectar a mudança
+        // (mesma lógica do AcaoObserver, que usa isDirty('status_id')).
+        $statusAnterior = $acao->status_id;
+
         DB::transaction(function () use ($acao, $data, $request) {
             $acao->update($data);
 
@@ -104,6 +112,15 @@ class AcaoController extends Controller
         // Recarregar após transação
         $acao->load($this->detailRelations());
 
+        // Feed da equipe: "status" quando o status_id mudou; senão "editar".
+        if ($acao->status_id !== $statusAnterior) {
+            FeedService::registrar('status', 'acao', $acao->id, (string) $acao->titulo, [
+                'status_nome' => $acao->status->nome ?? null,
+            ]);
+        } else {
+            FeedService::registrar('editar', 'acao', $acao->id, (string) $acao->titulo);
+        }
+
         return new AcaoResource($acao);
     }
 
@@ -113,9 +130,16 @@ class AcaoController extends Controller
         $this->authorize('delete', $acao);
 
         $idMunicipio = $acao->id_municipio;
+
+        // Captura o rótulo ANTES de deletar (snapshot do feed).
+        $acaoId = $acao->id;
+        $titulo = $acao->titulo;
+
         $acao->delete();
 
         CacheHelper::invalidarMunicipio($idMunicipio, $request->user()->id);
+
+        FeedService::registrar('excluir', 'acao', $acaoId, (string) $titulo);
 
         return response()->json(['message' => 'Ação removida com sucesso.']);
     }

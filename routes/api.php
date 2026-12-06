@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\AcaoController;
+use App\Http\Controllers\AgendaAniversarioController;
 use App\Http\Controllers\AniversarioController;
 use App\Http\Controllers\AniversarioMunicipioController;
 use App\Http\Controllers\AuthController;
@@ -12,6 +13,7 @@ use App\Http\Controllers\EstrategiaController;
 use App\Http\Controllers\EstrategiaLiderancaController;
 use App\Http\Controllers\EstrategiaMunicipioController;
 use App\Http\Controllers\ExportAcaoController;
+use App\Http\Controllers\FeedController;
 use App\Http\Controllers\ImportAcaoController;
 use App\Http\Controllers\InsightMunicipioController;
 use App\Http\Controllers\LiderancaController;
@@ -149,8 +151,16 @@ Route::middleware(['auth:sanctum', 'active'])->group(function () {
             Route::get('/me/aniversarios', [AniversarioController::class, 'index']);
             Route::get('/me/aniversarios/municipios', [AniversarioMunicipioController::class, 'index']);
 
+            // Aniversários (lideranças + municípios) achatados para o calendário
+            // da Agenda — janela [de, ate], recorrência expandida em PHP.
+            Route::get('/me/agenda/aniversarios', [AgendaAniversarioController::class, 'index']);
+
             // Radar de Notícias: feed escopado pelo deputado do usuário.
             Route::get('/me/radar', [RadarController::class, 'index']);
+
+            // Feed de atividade da equipe (Sala de Situação) — escopado pelo
+            // deputado do usuário. Visível a todos os papéis client.
+            Route::get('/me/feed', [FeedController::class, 'index']);
         });
 
         // Gestão de equipe é OPERACIONAL: exige gabinete com acesso liberado

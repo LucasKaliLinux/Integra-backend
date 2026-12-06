@@ -4,6 +4,7 @@ namespace App\Http\Requests;
 
 use App\Models\User;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Rule;
 
 class StoreCompromissoRequest extends FormRequest
 {
@@ -27,6 +28,17 @@ class StoreCompromissoRequest extends FormRequest
             'participantes' => 'nullable|array|max:50',
             'participantes.*' => 'string|max:255',
             'observacao' => 'nullable|string|max:5000',
+
+            // Ações vinculadas (base do briefing). Anti-IDOR: só aceita ações
+            // do PRÓPRIO deputado — o Rule::exists filtra por deputado_id, então
+            // um id de ação de outro gabinete falha a validação (não vaza/vincula).
+            'acoes' => 'nullable|array',
+            'acoes.*' => [
+                'integer',
+                Rule::exists('acoes', 'id')->where(
+                    fn ($query) => $query->where('deputado_id', $this->user()->deputado_id)
+                ),
+            ],
         ];
     }
 
@@ -40,6 +52,9 @@ class StoreCompromissoRequest extends FormRequest
             'hora_inicio.date_format' => 'Hora de início inválida (use HH:MM).',
             'status.in' => 'Status inválido.',
             'id_municipio.exists' => 'Município inválido.',
+            'acoes.array' => 'As ações devem ser uma lista.',
+            'acoes.*.integer' => 'Ação inválida.',
+            'acoes.*.exists' => 'Ação inválida ou de outro gabinete.',
         ];
     }
 

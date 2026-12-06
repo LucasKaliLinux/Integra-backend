@@ -44,6 +44,20 @@ class CompromissoResource extends JsonResource
             'participantes' => $this->participantes ?? [],
             'observacao' => $this->observacao,
 
+            // Ações vinculadas (briefing do drawer). Só presente quando a
+            // relação foi carregada (show); o `index` omite o campo.
+            'acoes' => $this->whenLoaded('acoes', fn () => $this->acoes->map(fn ($acao) => [
+                'id' => $acao->id,
+                'titulo' => $acao->titulo,
+                'numero_sei' => $acao->numero_sei,
+                'status' => $acao->status?->nome,
+                'valor' => (float) $acao->valor,
+                'orgao' => $acao->orgao?->sigla,
+                'categoria' => $acao->categoriaInvestimento?->nome,
+                'ano' => $acao->ano,
+                'observacao' => $acao->observacao,
+            ])),
+
             'created_at' => $this->created_at?->format('d/m/Y H:i'),
         ];
     }

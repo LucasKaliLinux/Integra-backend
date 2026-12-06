@@ -8,6 +8,7 @@ use App\Http\Requests\UpdateLiderancaRequest;
 use App\Http\Resources\LiderancaResource;
 use App\Models\CargoLideranca;
 use App\Models\Lideranca;
+use App\Services\FeedService;
 use Illuminate\Http\Request;
 
 class LiderancaController extends Controller
@@ -52,6 +53,10 @@ class LiderancaController extends Controller
 
         CacheHelper::invalidarMunicipio($lideranca->id_municipio, $request->user()->id);
         CacheHelper::invalidarMapaEstrategico($lideranca->deputado_id);
+
+        FeedService::registrar('criar', 'lideranca', $lideranca->id, (string) $lideranca->nome, [
+            'municipio_nome' => $lideranca->municipio?->nome,
+        ]);
 
         return new LiderancaResource($lideranca);
     }
@@ -103,6 +108,10 @@ class LiderancaController extends Controller
         CacheHelper::invalidarMunicipio($lideranca->id_municipio, $request->user()->id);
         CacheHelper::invalidarMapaEstrategico($lideranca->deputado_id);
 
+        FeedService::registrar('editar', 'lideranca', $lideranca->id, (string) $lideranca->nome, [
+            'municipio_nome' => $lideranca->municipio?->nome,
+        ]);
+
         return new LiderancaResource($lideranca->fresh());
     }
 
@@ -111,10 +120,18 @@ class LiderancaController extends Controller
         $lideranca = Lideranca::where('deputado_id', $request->user()->deputado_id)->findOrFail($id);
         $this->authorize('delete', $lideranca);
 
+        // Snapshot antes de deletar.
+        $liderancaId = $lideranca->id;
+        $nome = $lideranca->nome;
+        $idMunicipio = $lideranca->id_municipio;
+        $deputadoId = $lideranca->deputado_id;
+
         $lideranca->delete();
 
-        CacheHelper::invalidarMunicipio($lideranca->id_municipio, $request->user()->id);
-        CacheHelper::invalidarMapaEstrategico($lideranca->deputado_id);
+        CacheHelper::invalidarMunicipio($idMunicipio, $request->user()->id);
+        CacheHelper::invalidarMapaEstrategico($deputadoId);
+
+        FeedService::registrar('excluir', 'lideranca', $liderancaId, (string) $nome);
 
         return response()->json(['message' => 'Deletado com sucesso']);
     }

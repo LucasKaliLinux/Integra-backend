@@ -4,6 +4,7 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 
 class Compromisso extends Model
 {
@@ -73,5 +74,15 @@ class Compromisso extends Model
     public function criador(): BelongsTo
     {
         return $this->belongsTo(User::class, 'user_id');
+    }
+
+    /**
+     * Ações vinculadas ao compromisso (base do briefing / drawer).
+     * O escopo por deputado é garantido na validação ao vincular.
+     */
+    public function acoes(): BelongsToMany
+    {
+        return $this->belongsToMany(Acao::class, 'compromisso_acao')
+            ->withTimestamps();
     }
 }

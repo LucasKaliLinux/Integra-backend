@@ -19,3 +19,6 @@ Schedule::command('onboarding:limpar-pre-cadastros')->dailyAt('03:30');
 
 // Radar de Notícias: coleta síncrona dos feeds RSS (cron do Hostinger).
 Schedule::command('radar:coletar')->hourly()->withoutOverlapping();
+
+// Feed de atividade da equipe: expurga diariamente registros com +90 dias.
+Schedule::command('feed:expurgar')->dailyAt('04:00');

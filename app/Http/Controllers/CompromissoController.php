@@ -6,13 +6,26 @@ use App\Http\Requests\StoreCompromissoRequest;
 use App\Http\Requests\UpdateCompromissoRequest;
 use App\Http\Resources\CompromissoResource;
 use App\Models\Compromisso;
+use App\Services\FeedService;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 
 class CompromissoController extends Controller
 {
     private const RELACOES = [
         'municipio:id_municipio,nome',
         'responsavel:id,name',
+    ];
+
+    // Relações extras carregadas só no `show` (drawer / briefing) — NUNCA no
+    // `index`, para não pesar o calendário. As colunas de FK (status_id,
+    // orgao_governo_id, categoria_investimento_id) precisam vir no select das
+    // ações para hidratar as relações aninhadas.
+    private const RELACOES_SHOW = [
+        'acoes:id,titulo,numero_sei,valor,ano,observacao,status_id,orgao_governo_id,categoria_investimento_id',
+        'acoes.status:id,nome',
+        'acoes.orgao:id,sigla',
+        'acoes.categoriaInvestimento:id,nome',
     ];
 
     public function index(Request $request)
@@ -34,11 +47,19 @@ class CompromissoController extends Controller
     {
         $this->authorize('create', Compromisso::class);
 
-        $compromisso = new Compromisso($request->validated());
-        $compromisso->deputado_id = $request->user()->deputado_id;
-        $compromisso->user_id = $request->user()->id;
-        $compromisso->status = $request->input('status', 'confirmado');
-        $compromisso->save();
+        $compromisso = DB::transaction(function () use ($request) {
+            $compromisso = new Compromisso($request->validated());
+            $compromisso->deputado_id = $request->user()->deputado_id;
+            $compromisso->user_id = $request->user()->id;
+            $compromisso->status = $request->input('status', 'confirmado');
+            $compromisso->save();
+
+            $compromisso->acoes()->sync($request->input('acoes', []));
+
+            return $compromisso;
+        });
+
+        FeedService::registrar('criar', 'compromisso', $compromisso->id, (string) $compromisso->titulo);
 
         return new CompromissoResource($compromisso->load(self::RELACOES));
     }
@@ -46,7 +67,7 @@ class CompromissoController extends Controller
     public function show(Request $request, string $id)
     {
         $compromisso = Compromisso::where('deputado_id', $request->user()->deputado_id)
-            ->with(self::RELACOES)
+            ->with(array_merge(self::RELACOES, self::RELACOES_SHOW))
             ->findOrFail($id);
 
         $this->authorize('view', $compromisso);
@@ -61,7 +82,23 @@ class CompromissoController extends Controller
 
         $this->authorize('update', $compromisso);
 
-        $compromisso->update($request->validated());
+        // Snapshot do status (string) ANTES para detectar a mudança.
+        $statusAnterior = $compromisso->status;
+
+        DB::transaction(function () use ($request, $compromisso) {
+            $compromisso->update($request->validated());
+            $compromisso->acoes()->sync($request->input('acoes', []));
+        });
+
+        // Feed da equipe: "status" quando o status mudou (ex.: virou concluído);
+        // senão "editar".
+        if ($compromisso->status !== $statusAnterior) {
+            FeedService::registrar('status', 'compromisso', $compromisso->id, (string) $compromisso->titulo, [
+                'status_nome' => $compromisso->status,
+            ]);
+        } else {
+            FeedService::registrar('editar', 'compromisso', $compromisso->id, (string) $compromisso->titulo);
+        }
 
         return new CompromissoResource($compromisso->fresh()->load(self::RELACOES));
     }
@@ -73,7 +110,13 @@ class CompromissoController extends Controller
 
         $this->authorize('delete', $compromisso);
 
+        // Snapshot antes de deletar.
+        $compromissoId = $compromisso->id;
+        $titulo = $compromisso->titulo;
+
         $compromisso->delete();
+
+        FeedService::registrar('excluir', 'compromisso', $compromissoId, (string) $titulo);
 
         return response()->json(['message' => 'Compromisso removido com sucesso.']);
     }
