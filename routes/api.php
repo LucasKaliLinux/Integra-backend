@@ -7,6 +7,7 @@ use App\Http\Controllers\AuthController;
 use App\Http\Controllers\CampanhaMaterialController;
 use App\Http\Controllers\CampanhaMaterialTipoController;
 use App\Http\Controllers\CampanhaPoliticoController;
+use App\Http\Controllers\CompromissoController;
 use App\Http\Controllers\EstrategiaController;
 use App\Http\Controllers\EstrategiaLiderancaController;
 use App\Http\Controllers\EstrategiaMunicipioController;
@@ -230,6 +231,10 @@ Route::middleware(['auth:sanctum', 'active'])->group(function () {
         Route::middleware('plano')->group(function () {
             Route::apiResource('acoes', AcaoController::class);
             Route::apiResource('liderancas', LiderancaController::class);
+
+            // Agenda do gabinete (calendário / compromissos).
+            Route::apiResource('compromissos', CompromissoController::class)
+                ->only(['index', 'store', 'show', 'update', 'destroy']);
         });
 
         // Módulo temporário de campanha eleitoral — só registrado com a
