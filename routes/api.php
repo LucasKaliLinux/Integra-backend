@@ -30,6 +30,7 @@ use App\Http\Controllers\Onboarding\TermoVigenteController;
 use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\RadarController;
 use App\Http\Controllers\ResumoHojeController;
+use App\Http\Controllers\SearchController;
 use App\Http\Controllers\SuperAdmin\AtividadeController;
 use App\Http\Controllers\SuperAdmin\CargoController;
 use App\Http\Controllers\SuperAdmin\CategoriaInvestimentoController;
@@ -167,6 +168,10 @@ Route::middleware(['auth:sanctum', 'active'])->group(function () {
             // compromissos, aniversários, citações do nome e ações movimentadas
             // HOJE. Escopo estrito por deputado_id do usuário autenticado.
             Route::get('/me/resumo-hoje', [ResumoHojeController::class, 'index']);
+
+            // Busca universal (dropdown da Sala de Situação): ações, lideranças,
+            // municípios e compromissos. Escopo estrito por deputado_id.
+            Route::get('/me/search', [SearchController::class, 'index']);
         });
 
         // Gestão de equipe é OPERACIONAL: exige gabinete com acesso liberado

@@ -6,8 +6,12 @@ use App\Listeners\RegistrarLogin;
 use App\Listeners\RegistrarLoginFalha;
 use App\Listeners\RegistrarLogout;
 use App\Models\Acao;
+use App\Models\Compromisso;
+use App\Models\Lideranca;
 use App\Models\User;
 use App\Observers\AcaoObserver;
+use App\Observers\CompromissoObserver;
+use App\Observers\LiderancaObserver;
 use App\Services\Gabinete\PlanoCatalogo;
 use Illuminate\Auth\Events\Failed;
 use Illuminate\Auth\Events\Login;
@@ -31,6 +35,8 @@ class AppServiceProvider extends ServiceProvider
     {
         Date::setLocale('pt_BR');
         Acao::observe(AcaoObserver::class); // ⬅️ ADICIONA AQUI
+        Lideranca::observe(LiderancaObserver::class);
+        Compromisso::observe(CompromissoObserver::class);
 
         // Rate limiting do login: 5 tentativas/min por combinação e-mail + IP.
         // Evita força bruta sem que um atacante consiga bloquear um usuário

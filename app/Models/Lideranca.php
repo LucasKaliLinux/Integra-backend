@@ -2,10 +2,13 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\MontaIndiceBusca;
 use Illuminate\Database\Eloquent\Model;
 
 class Lideranca extends Model
 {
+    use MontaIndiceBusca;
+
     protected $fillable = [
         'id_municipio',
         'deputado_id',      // ✅ Relacionamento principal
@@ -27,6 +30,27 @@ class Lideranca extends Model
     public function scopeForDeputado($query, $deputadoId)
     {
         return $query->where('deputado_id', $deputadoId);
+    }
+
+    /**
+     * Campos que compõem a coluna `busca` (ver MontaIndiceBusca). Nome em dobro
+     * para pesar mais que telefone/observação/relações no ranking.
+     *
+     * @return array<int, string|null>
+     */
+    protected function camposParaBusca(): array
+    {
+        $this->loadMissing(['municipio', 'classificacao', 'funcao']);
+
+        return [
+            $this->nome,
+            $this->nome,
+            $this->telefone,
+            $this->observacao,
+            $this->municipio?->nome,
+            $this->classificacao?->nome,
+            $this->funcao?->nome,
+        ];
     }
 
     public function scopeFilter($query, $filters)

@@ -2,12 +2,15 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\MontaIndiceBusca;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 
 class Compromisso extends Model
 {
+    use MontaIndiceBusca;
+
     protected $table = 'compromissos';
 
     protected $fillable = [
@@ -34,6 +37,27 @@ class Compromisso extends Model
     public function scopeForDeputado($query, $deputadoId)
     {
         return $query->where('deputado_id', $deputadoId);
+    }
+
+    /**
+     * Campos que compõem a coluna `busca` (ver MontaIndiceBusca). Título em
+     * dobro para pesar mais que tipo/local/observação no ranking.
+     *
+     * @return array<int, string|null>
+     */
+    protected function camposParaBusca(): array
+    {
+        $this->loadMissing(['municipio']);
+
+        return [
+            $this->titulo,
+            $this->titulo,
+            $this->tipo,
+            $this->local,
+            $this->responsavel_nome,
+            $this->observacao,
+            $this->municipio?->nome,
+        ];
     }
 
     public function scopeFilter($query, array $filters)

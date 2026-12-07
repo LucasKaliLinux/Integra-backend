@@ -8,6 +8,17 @@ use App\Models\AcaoHistorico;
 class AcaoObserver
 {
     /**
+     * Mantém a coluna desnormalizada `busca` atualizada em toda gravação
+     * interativa (create/update via Eloquent). O import de planilha grava com
+     * query builder cru (NÃO dispara observer) — essas linhas são indexadas
+     * pelo `busca:reindex` que o próprio import chama ao concluir.
+     */
+    public function saving(Acao $acao): void
+    {
+        $acao->busca = $acao->montarTextoBusca();
+    }
+
+    /**
      * Handle the Acao "created" event.
      */
     public function created(Acao $acao): void

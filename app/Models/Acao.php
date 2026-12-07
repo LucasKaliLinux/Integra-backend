@@ -2,10 +2,13 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\MontaIndiceBusca;
 use Illuminate\Database\Eloquent\Model;
 
 class Acao extends Model
 {
+    use MontaIndiceBusca;
+
     protected $table = 'acoes';
 
     protected $fillable = [
@@ -79,6 +82,30 @@ class Acao extends Model
     public function scopeForDeputado($query, $deputadoId)
     {
         return $query->where('deputado_id', $deputadoId);
+    }
+
+    /**
+     * Campos que compõem a coluna `busca` (ver MontaIndiceBusca). Título em
+     * dobro para pesar mais que observação/relações no ranking do FULLTEXT.
+     *
+     * @return array<int, string|null>
+     */
+    protected function camposParaBusca(): array
+    {
+        $this->loadMissing(['orgao', 'categoriaInvestimento', 'tipoAcao', 'status', 'municipio']);
+
+        return [
+            $this->titulo,
+            $this->titulo,
+            $this->numero_sei,
+            $this->observacao,
+            $this->orgao?->sigla,
+            $this->orgao?->nome,
+            $this->categoriaInvestimento?->nome,
+            $this->tipoAcao?->nome,
+            $this->status?->nome,
+            $this->municipio?->nome,
+        ];
     }
 
     /**

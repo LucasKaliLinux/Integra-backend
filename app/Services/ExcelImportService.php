@@ -68,6 +68,13 @@ class ExcelImportService
             }
 
             $this->import->markAsCompleted();
+
+            // As ações entram via query builder cru (insertGetId), que NÃO
+            // dispara o AcaoObserver — logo a coluna `busca` ficaria NULL.
+            // Reindexa apenas as ações deste deputado ao concluir (fora do laço
+            // por linha, para não gerar queries de relação por linha no import).
+            app(BuscaIndexador::class)->reindexarAcoes($this->import->deputado_id);
+
             CacheHelper::invalidarTudo($this->userId);
 
         } catch (\Exception $e) {
