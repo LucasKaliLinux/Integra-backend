@@ -29,6 +29,7 @@ use App\Http\Controllers\Onboarding\SolicitacaoAcessoController;
 use App\Http\Controllers\Onboarding\TermoVigenteController;
 use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\RadarController;
+use App\Http\Controllers\ResumoHojeController;
 use App\Http\Controllers\SuperAdmin\AtividadeController;
 use App\Http\Controllers\SuperAdmin\CargoController;
 use App\Http\Controllers\SuperAdmin\CategoriaInvestimentoController;
@@ -161,6 +162,11 @@ Route::middleware(['auth:sanctum', 'active'])->group(function () {
             // Feed de atividade da equipe (Sala de Situação) — escopado pelo
             // deputado do usuário. Visível a todos os papéis client.
             Route::get('/me/feed', [FeedController::class, 'index']);
+
+            // Resumo do dia (hero da Sala de Situação): contadores achatados de
+            // compromissos, aniversários, citações do nome e ações movimentadas
+            // HOJE. Escopo estrito por deputado_id do usuário autenticado.
+            Route::get('/me/resumo-hoje', [ResumoHojeController::class, 'index']);
         });
 
         // Gestão de equipe é OPERACIONAL: exige gabinete com acesso liberado
