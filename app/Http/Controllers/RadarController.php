@@ -3,8 +3,10 @@
 namespace App\Http\Controllers;
 
 use App\Http\Resources\NoticiaResource;
+use App\Http\Resources\RadarFontePublicaResource;
 use App\Models\Noticia;
 use App\Models\NoticiaRelevancia;
+use App\Models\RadarFonte;
 use Illuminate\Http\Request;
 
 class RadarController extends Controller
@@ -87,6 +89,23 @@ class RadarController extends Controller
         $paginated = $query->paginate($perPage)->withQueryString();
 
         return NoticiaResource::collection($paginated);
+    }
+
+    /**
+     * Catálogo de fontes monitoradas, para o painel de transparência do gabinete
+     * ("de onde vêm as notícias"). O catálogo é GLOBAL (gerido no super_admin),
+     * então NÃO escopa por deputado — só expõe as fontes ativas e não bloqueadas,
+     * num shape enxuto (sem saúde/erros de coleta). Ordenado por nome.
+     */
+    public function fontes()
+    {
+        $fontes = RadarFonte::query()
+            ->where('ativo', true)
+            ->where('bloqueada', false)
+            ->orderBy('nome')
+            ->get();
+
+        return RadarFontePublicaResource::collection($fontes);
     }
 
     /**

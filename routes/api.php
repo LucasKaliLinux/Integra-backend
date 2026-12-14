@@ -159,6 +159,8 @@ Route::middleware(['auth:sanctum', 'active'])->group(function () {
 
             // Radar de Notícias: feed escopado pelo deputado do usuário.
             Route::get('/me/radar', [RadarController::class, 'index']);
+            // Catálogo (global) de fontes monitoradas — transparência no painel.
+            Route::get('/me/radar/fontes', [RadarController::class, 'fontes']);
 
             // Feed de atividade da equipe (Sala de Situação) — escopado pelo
             // deputado do usuário. Visível a todos os papéis client.

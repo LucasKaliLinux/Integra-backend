@@ -280,6 +280,81 @@ XML;
         $this->assertSame('Castro Alves', $relevancia->termo);
     }
 
+    public function test_municipio_sem_conteudo_politico_nao_casa(): void
+    {
+        // v3: a cidade monitorada SOZINHA não basta — sem palavra política o item
+        // é ruído local (acidente/futebol/obituário) e NÃO deve casar.
+        $deputado = $this->criarDeputado('Deputado Radar');
+        $user = User::factory()->create(['deputado_id' => $deputado->id, 'ativo' => true]);
+        $codigoMunicipio = $this->criarMunicipio('Zorgnopolis');
+        $deputado->municipios()->attach($codigoMunicipio, ['user_id' => $user->id]);
+
+        $fonte = $this->criarFonte();
+
+        // Item 1: ruído (cidade sem política) -> NÃO casa.
+        // Item 2: mesma cidade, mas com "prefeitura" -> casa.
+        $rss = <<<'XML'
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>Veículo de Teste</title>
+    <item>
+      <title>Homem sofre fratura após acidente de moto em Zorgnopolis</title>
+      <link>https://radar-teste.local/noticia/acidente-zorgnopolis</link>
+      <description>Vítima levada ao hospital.</description>
+      <pubDate>Tue, 01 Dec 2026 10:00:00 +0000</pubDate>
+    </item>
+    <item>
+      <title>Prefeitura de Zorgnopolis anuncia novas obras</title>
+      <link>https://radar-teste.local/noticia/obras-zorgnopolis</link>
+      <description>Investimentos na cidade.</description>
+      <pubDate>Tue, 01 Dec 2026 09:00:00 +0000</pubDate>
+    </item>
+  </channel>
+</rss>
+XML;
+
+        Http::fake([self::FEED_URL => Http::response($rss, 200)]);
+
+        $stats = app(NoticiaIngestService::class)->coletar($fonte->id);
+
+        $this->assertSame(2, $stats['itens_lidos']);
+        $this->assertSame(1, $stats['itens_casados']);
+
+        // O acidente (sem política) NÃO gerou notícia.
+        $this->assertDatabaseMissing('noticias', [
+            'url_canonica' => 'https://radar-teste.local/noticia/acidente-zorgnopolis',
+        ]);
+        // A obra da prefeitura gerou.
+        $this->assertDatabaseHas('noticias', [
+            'url_canonica' => 'https://radar-teste.local/noticia/obras-zorgnopolis',
+        ]);
+    }
+
+    public function test_match_por_nome_nao_exige_palavra_politica(): void
+    {
+        // O portão político vale SÓ para município. Citação direta ao nome do
+        // deputado é relevante por si só, mesmo sem palavra política no texto.
+        $deputado = $this->criarDeputado('Deputado Radar');
+        $user = User::factory()->create(['deputado_id' => $deputado->id, 'ativo' => true]);
+
+        $fonte = $this->criarFonte('nacional'); // nacional: isola do ramo regional.
+
+        Http::fake([
+            self::FEED_URL => Http::response($this->rssItemUnico(
+                "{$deputado->nome} participa de corrida de rua no domingo",
+                'https://radar-teste.local/noticia/nome-sem-politica',
+                now()->subDay()->toRssString(),
+            ), 200),
+        ]);
+
+        $stats = app(NoticiaIngestService::class)->coletar($fonte->id);
+
+        $this->assertSame(1, $stats['itens_casados']);
+        $relevancia = NoticiaRelevancia::where('deputado_id', $deputado->id)->sole();
+        $this->assertSame('nome', $relevancia->tipo_match);
+    }
+
     public function test_municipio_curto_so_casa_com_conector_municipal(): void
     {
         $deputado = $this->criarDeputado('Deputado Radar');
@@ -869,5 +944,272 @@ XML;
         $this->getJson('/api/me/resumo-hoje')
             ->assertStatus(200)
             ->assertJsonPath('citacoes_nome', 0);
+    }
+
+    // ------------------------------------------------------------------
+    // Escada de imagem — degrau og:image (budget + deadline + preservação)
+    // ------------------------------------------------------------------
+
+    /** Página de artigo mínima com og:image (alvo do degrau 3 da escada). */
+    private function paginaComOgImage(string $imagem): string
+    {
+        return '<html><head><meta property="og:image" content="'.$imagem.'" /></head><body>x</body></html>';
+    }
+
+    public function test_regional_pura_com_feed_pelado_puxa_og_image_do_artigo(): void
+    {
+        // Antes o degrau 3 era pulado para regional pura; agora roda (gateado por
+        // budget). Feed sem imagem, mas a página do artigo tem og:image.
+        $this->criarDeputado('Deputado Radar');
+        $this->criarMunicipio('Zorgnopolis');
+        $fonte = $this->criarFonte('estadual');
+
+        $artigo = 'https://radar-teste.local/noticia/regional-og';
+
+        Http::fake([
+            self::FEED_URL => Http::response($this->rssItemUnico(
+                'Prefeitura de Zorgnopolis reajusta salário dos vereadores',
+                $artigo,
+                now()->subDay()->toRssString(),
+            ), 200),
+            $artigo => Http::response(
+                $this->paginaComOgImage('https://img.radar-teste.local/og-foto.jpg'),
+                200,
+            ),
+        ]);
+
+        $stats = app(NoticiaIngestService::class)->coletar($fonte->id);
+
+        $this->assertSame(1, $stats['itens_casados']);
+        $this->assertSame(1, $stats['og_image_fetches']);
+        $this->assertSame(1, $stats['com_imagem']);
+
+        $noticia = Noticia::where('radar_fonte_id', $fonte->id)->sole();
+        $this->assertTrue($noticia->eh_politica_regional);
+        $this->assertSame('https://img.radar-teste.local/og-foto.jpg', $noticia->imagem_url);
+    }
+
+    public function test_budget_esgotado_deixa_proximo_regional_sem_imagem(): void
+    {
+        config(['radar.og_image_budget' => 1]);
+
+        $this->criarDeputado('Deputado Radar');
+        $this->criarMunicipio('Zorgnopolis');
+        $fonte = $this->criarFonte('estadual');
+
+        // Dois itens regionais puros, ambos com feed pelado -> ambos precisariam
+        // do degrau og:image. Com budget = 1, só o PRIMEIRO consegue imagem.
+        $rss = <<<'XML'
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>Veículo de Teste</title>
+    <item>
+      <title>Prefeitura de Zorgnopolis reajusta salário dos vereadores</title>
+      <link>https://radar-teste.local/noticia/reg-1</link>
+      <description>Primeira.</description>
+      <pubDate>Tue, 01 Dec 2026 10:00:00 +0000</pubDate>
+    </item>
+    <item>
+      <title>Prefeitura de Zorgnopolis convoca vereadores para sessão</title>
+      <link>https://radar-teste.local/noticia/reg-2</link>
+      <description>Segunda.</description>
+      <pubDate>Tue, 01 Dec 2026 09:00:00 +0000</pubDate>
+    </item>
+  </channel>
+</rss>
+XML;
+
+        Http::fake([
+            self::FEED_URL => Http::response($rss, 200),
+            'https://radar-teste.local/noticia/reg-1' => Http::response(
+                $this->paginaComOgImage('https://img.radar-teste.local/foto-1.jpg'), 200),
+            'https://radar-teste.local/noticia/reg-2' => Http::response(
+                $this->paginaComOgImage('https://img.radar-teste.local/foto-2.jpg'), 200),
+        ]);
+
+        $stats = app(NoticiaIngestService::class)->coletar($fonte->id);
+
+        $this->assertSame(2, $stats['itens_casados']);
+        $this->assertSame(2, $stats['noticias_novas']);
+        // Budget = 1: apenas 1 tentativa de og:image.
+        $this->assertSame(1, $stats['og_image_fetches']);
+        $this->assertSame(1, $stats['com_imagem']);
+        $this->assertSame(1, $stats['sem_imagem']);
+
+        $reg1 = Noticia::where('url_canonica', 'https://radar-teste.local/noticia/reg-1')->sole();
+        $reg2 = Noticia::where('url_canonica', 'https://radar-teste.local/noticia/reg-2')->sole();
+        $this->assertSame('https://img.radar-teste.local/foto-1.jpg', $reg1->imagem_url);
+        $this->assertNull($reg2->imagem_url);
+    }
+
+    public function test_falha_de_og_image_em_recoleta_preserva_imagem_existente(): void
+    {
+        // Fix crítico: uma falha transitória do og:image (portal fora do ar) NÃO
+        // pode zerar uma imagem boa já gravada.
+        $this->criarDeputado('Deputado Radar');
+        $this->criarMunicipio('Zorgnopolis');
+        $fonte = $this->criarFonte('estadual');
+
+        $artigo = 'https://radar-teste.local/noticia/preserva';
+        $feed = $this->rssItemUnico(
+            'Prefeitura de Zorgnopolis reajusta salário dos vereadores',
+            $artigo,
+            now()->subDay()->toRssString(),
+        );
+
+        // Run 1: a página tem og:image -> grava a imagem boa.
+        Http::fake([
+            self::FEED_URL => Http::response($feed, 200),
+            $artigo => Http::response($this->paginaComOgImage('https://img.radar-teste.local/boa.jpg'), 200),
+        ]);
+        $run1 = app(NoticiaIngestService::class)->coletar($fonte->id);
+        $this->assertSame(1, $run1['og_image_fetches']);
+        $noticia = Noticia::where('url_canonica', $artigo)->sole();
+        $this->assertSame('https://img.radar-teste.local/boa.jpg', $noticia->imagem_url);
+
+        // Run 2: portal fora do ar (HTTP 500). Como a notícia já tem imagem, o
+        // degrau og:image nem é tentado (budget intacto) e o coalesce preserva.
+        Http::fake([
+            self::FEED_URL => Http::response($feed, 200),
+            $artigo => Http::response('erro', 500),
+        ]);
+        $run2 = app(NoticiaIngestService::class)->coletar($fonte->id);
+
+        $this->assertSame(0, $run2['og_image_fetches']);
+        $this->assertSame(1, $run2['noticias_atualizadas']);
+        $noticia->refresh();
+        $this->assertSame('https://img.radar-teste.local/boa.jpg', $noticia->imagem_url);
+    }
+
+    public function test_noticia_com_imagem_nao_gasta_budget_nem_troca_a_foto(): void
+    {
+        $this->criarDeputado('Deputado Radar');
+        $this->criarMunicipio('Zorgnopolis');
+        $fonte = $this->criarFonte('estadual');
+
+        $artigo = 'https://radar-teste.local/noticia/ja-tem-imagem';
+
+        // Notícia já gravada COM imagem.
+        $noticia = new Noticia;
+        $noticia->radar_fonte_id = $fonte->id;
+        $noticia->eh_politica_regional = true;
+        $noticia->fill([
+            'titulo' => 'Prefeitura de Zorgnopolis',
+            'url_canonica' => $artigo,
+            'fonte_nome' => $fonte->nome,
+            'fonte_dominio' => $fonte->dominio,
+            'imagem_url' => 'https://img.radar-teste.local/existente.jpg',
+            'categoria' => 'politica',
+            'publicado_em' => now()->subDay(),
+        ]);
+        $noticia->save();
+
+        // Feed pelado + og:image NOVA disponível na página (não deve ser buscada).
+        Http::fake([
+            self::FEED_URL => Http::response($this->rssItemUnico(
+                'Prefeitura de Zorgnopolis reajusta salário dos vereadores',
+                $artigo,
+                now()->subDay()->toRssString(),
+            ), 200),
+            $artigo => Http::response($this->paginaComOgImage('https://img.radar-teste.local/nova.jpg'), 200),
+        ]);
+
+        $stats = app(NoticiaIngestService::class)->coletar($fonte->id);
+
+        // Já tinha imagem: degrau og:image não foi tentado (budget intacto)...
+        $this->assertSame(0, $stats['og_image_fetches']);
+        // ...e a foto NÃO foi trocada pela nova do portal.
+        $noticia->refresh();
+        $this->assertSame('https://img.radar-teste.local/existente.jpg', $noticia->imagem_url);
+    }
+
+    // ------------------------------------------------------------------
+    // Recasamento (noticias:recasar) — re-aplica a régua ao que já foi gravado
+    // ------------------------------------------------------------------
+
+    /** Grava direto uma notícia + relevância (simula coleta de uma régua antiga). */
+    private function semearNoticia(RadarFonte $fonte, string $titulo, string $url, int $deputadoId, string $status = 'auto'): Noticia
+    {
+        $noticia = new Noticia;
+        $noticia->radar_fonte_id = $fonte->id;
+        $noticia->eh_politica_regional = false;
+        $noticia->fill([
+            'titulo' => $titulo,
+            'url_canonica' => $url,
+            'fonte_nome' => $fonte->nome,
+            'fonte_dominio' => $fonte->dominio,
+            'categoria' => 'politica',
+            'publicado_em' => now()->subDay(),
+        ]);
+        $noticia->save();
+
+        $rel = new NoticiaRelevancia;
+        $rel->noticia_id = $noticia->id;
+        $rel->deputado_id = $deputadoId;
+        $rel->tipo_match = 'municipio';
+        $rel->termo = 'Zorgnopolis';
+        $rel->score = 40;
+        $rel->status = $status;
+        $rel->publicado_em = $noticia->publicado_em;
+        $rel->save();
+
+        return $noticia;
+    }
+
+    public function test_recasar_remove_relevancia_auto_sem_politica_e_poda_orfa(): void
+    {
+        $deputado = $this->criarDeputado('Deputado Radar');
+        $user = User::factory()->create(['deputado_id' => $deputado->id, 'ativo' => true]);
+        $codigoMunicipio = $this->criarMunicipio('Zorgnopolis');
+        $deputado->municipios()->attach($codigoMunicipio, ['user_id' => $user->id]);
+
+        // Fonte NACIONAL: a notícia não vira regional, então depois do recasamento
+        // ela fica órfã (sem relevância, sem flag) e deve ser podada.
+        $fonte = $this->criarFonte('nacional');
+
+        $lixo = $this->semearNoticia(
+            $fonte,
+            'Homem sofre acidente de moto em Zorgnopolis',
+            'https://radar-teste.local/noticia/recasar-lixo',
+            $deputado->id,
+        );
+
+        $stats = app(NoticiaIngestService::class)->recasar();
+
+        $this->assertSame(1, $stats['relevancias_removidas']);
+        $this->assertSame(1, $stats['orfas_podadas']);
+        $this->assertDatabaseMissing('noticias', ['id' => $lixo->id]);
+        $this->assertDatabaseMissing('noticia_relevancias', ['noticia_id' => $lixo->id]);
+    }
+
+    public function test_recasar_preserva_relevancia_curada_por_humano(): void
+    {
+        $deputado = $this->criarDeputado('Deputado Radar');
+        $user = User::factory()->create(['deputado_id' => $deputado->id, 'ativo' => true]);
+        $codigoMunicipio = $this->criarMunicipio('Zorgnopolis');
+        $deputado->municipios()->attach($codigoMunicipio, ['user_id' => $user->id]);
+
+        $fonte = $this->criarFonte('nacional');
+
+        // Mesma notícia-ruído, mas com relevância CONFIRMADA por um humano.
+        $curada = $this->semearNoticia(
+            $fonte,
+            'Homem sofre acidente de moto em Zorgnopolis',
+            'https://radar-teste.local/noticia/recasar-curada',
+            $deputado->id,
+            'confirmada',
+        );
+
+        $stats = app(NoticiaIngestService::class)->recasar();
+
+        // Nada removido/podado: a régua não toca em curadoria humana.
+        $this->assertSame(0, $stats['relevancias_removidas']);
+        $this->assertSame(0, $stats['orfas_podadas']);
+        $this->assertDatabaseHas('noticias', ['id' => $curada->id]);
+        $this->assertDatabaseHas('noticia_relevancias', [
+            'noticia_id' => $curada->id,
+            'status' => 'confirmada',
+        ]);
     }
 }

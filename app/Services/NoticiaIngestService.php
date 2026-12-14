@@ -65,6 +65,7 @@ class NoticiaIngestService
         'castro alves', 'nazare', 'bahia', 'boa vista', 'riachao',
         'laje', 'barra', 'lapa', 'conde', 'candeias', 'serra', 'palmas',
         'conceicao', 'bela vista', 'santa luzia', 'santa maria', 'ponto novo',
+        'queimadas',
     ];
 
     /**
@@ -100,6 +101,18 @@ class NoticiaIngestService
     private ?array $indiceMunicipiosBa = null;
 
     /**
+     * Orçamento GLOBAL do degrau og:image, compartilhado por toda a execução de
+     * coletar() (todas as fontes do run). Contador = fetches restantes;
+     * timestamp = microtime(true) do início da coleta, base do deadline de
+     * wall-clock. Inicializados em coletar().
+     */
+    private int $ogImageBudget = 0;
+
+    private int $ogImageDeadlineSegundos = 0;
+
+    private float $coletaIniciadaEm = 0.0;
+
+    /**
      * Coleta todas as fontes ativas (ou uma só, via $fonteId).
      *
      * @return array<string, int>
@@ -108,6 +121,12 @@ class NoticiaIngestService
     {
         $this->indice = $this->construirIndice();
         $this->indiceMunicipiosBa = $this->construirIndiceMunicipiosBa();
+
+        // Orçamento GLOBAL do degrau og:image para ESTE run: contador + relógio
+        // partilhados por todas as fontes (ver resolverImagem).
+        $this->ogImageBudget = max(0, (int) config('radar.og_image_budget', 40));
+        $this->ogImageDeadlineSegundos = max(0, (int) config('radar.coleta_deadline_segundos', 45));
+        $this->coletaIniciadaEm = microtime(true);
 
         $stats = [
             'fontes_processadas' => 0,
@@ -119,6 +138,7 @@ class NoticiaIngestService
             'noticias_atualizadas' => 0,
             'com_imagem' => 0,
             'sem_imagem' => 0,
+            'og_image_fetches' => 0,
             'relevancias' => 0,
         ];
 
@@ -147,6 +167,99 @@ class NoticiaIngestService
                 $this->log($onProgress, "  ERRO: {$e->getMessage()}");
             }
         }
+
+        return $stats;
+    }
+
+    /**
+     * Re-avalia TODAS as notícias já gravadas contra as regras ATUAIS de matching
+     * (índice de termos + portões). Use quando a régua muda (ex.: novo portão
+     * político no match de município) ou quando os termos dos deputados mudam — a
+     * coleta normal só ACRESCENTA, nunca remove relevância que deixou de valer.
+     *
+     * Disciplina de segurança de dados:
+     *  - recomputa eh_politica_regional de cada notícia;
+     *  - sincroniza apenas relevâncias AUTO: adiciona as que passam agora e remove
+     *    as que não passam mais. NUNCA toca em relevância curada por humano
+     *    (status 'confirmada'/'descartada') — nem apaga, nem recria;
+     *  - quando $podarOrfas, apaga a notícia que ficou SEM relevância e não é
+     *    política regional (virou órfã — não qualifica mais para o feed).
+     *
+     * @return array<string, int>
+     */
+    public function recasar(bool $podarOrfas = true, ?Closure $onProgress = null): array
+    {
+        $this->indice = $this->construirIndice();
+        $this->indiceMunicipiosBa = $this->construirIndiceMunicipiosBa();
+
+        $stats = [
+            'noticias' => 0,
+            'relevancias_adicionadas' => 0,
+            'relevancias_removidas' => 0,
+            'regional_mudou' => 0,
+            'orfas_podadas' => 0,
+        ];
+
+        Noticia::query()->with('fonte')->chunkById(200, function ($noticias) use (&$stats, $podarOrfas, $onProgress) {
+            foreach ($noticias as $noticia) {
+                $stats['noticias']++;
+                $texto = $noticia->titulo.' '.$noticia->resumo;
+                $matches = $this->casar($texto, $this->indice);
+                $ehRegional = $noticia->fonte
+                    ? $this->ehPoliticaRegional($noticia->fonte, $texto)
+                    : false;
+
+                DB::transaction(function () use ($noticia, $matches, $ehRegional, $podarOrfas, &$stats) {
+                    if ((bool) $noticia->eh_politica_regional !== $ehRegional) {
+                        $noticia->eh_politica_regional = $ehRegional;
+                        $noticia->save();
+                        $stats['regional_mudou']++;
+                    }
+
+                    // Pares (deputado:tipo) que passam na régua atual.
+                    $passam = [];
+                    foreach ($matches as $m) {
+                        $passam[$m['deputado_id'].':'.$m['tipo']] = $m;
+                    }
+
+                    // Remove relevância AUTO que deixou de valer (preserva curada).
+                    foreach ($noticia->relevancias()->get() as $rel) {
+                        $chave = $rel->deputado_id.':'.$rel->tipo_match;
+                        if (! isset($passam[$chave]) && $rel->status === 'auto') {
+                            $rel->delete();
+                            $stats['relevancias_removidas']++;
+                        }
+                    }
+
+                    // Acrescenta as novas (firstOrNew não recria nem toca a curada).
+                    foreach ($passam as $m) {
+                        $rel = NoticiaRelevancia::firstOrNew([
+                            'noticia_id' => $noticia->id,
+                            'deputado_id' => $m['deputado_id'],
+                            'tipo_match' => $m['tipo'],
+                        ]);
+                        if (! $rel->exists) {
+                            $rel->noticia_id = $noticia->id;
+                            $rel->deputado_id = $m['deputado_id'];
+                            $rel->tipo_match = $m['tipo'];
+                            $rel->termo = $m['termo'];
+                            $rel->score = $m['score'];
+                            $rel->publicado_em = $noticia->publicado_em;
+                            $rel->save();
+                            $stats['relevancias_adicionadas']++;
+                        }
+                    }
+
+                    // Órfã: sem relevância e não-regional → sai do feed.
+                    if ($podarOrfas && ! $ehRegional && ! $noticia->relevancias()->exists()) {
+                        $noticia->delete();
+                        $stats['orfas_podadas']++;
+                    }
+                });
+            }
+
+            $this->log($onProgress, "  ... {$stats['noticias']} notícias processadas");
+        });
 
         return $stats;
     }
@@ -209,17 +322,13 @@ class NoticiaIngestService
             }
             $stats['itens_casados']++;
 
-            // 2) Escada da imagem. Para política regional PURA (não casa nenhum
-            // deputado), resolve a imagem só pelos campos do feed — NÃO abre a
-            // página do artigo atrás de og:image (passo caro que protege o cron).
-            // Quando casa deputado, mantém a escada completa (como hoje).
-            $apenasFeed = empty($matches);
-            $imagem = $this->resolverImagem($item, $apenasFeed);
-            if ($imagem) {
-                $stats['com_imagem']++;
-            } else {
-                $stats['sem_imagem']++;
-            }
+            // 2) Escada da imagem. Degraus 1 e 2 (feed/conteúdo) são de graça e
+            // sempre rodam; o degrau 3 (og:image, CARO) roda para TODOS os itens
+            // — inclusive regional pura — mas gateado pelo orçamento global do run
+            // (budget + deadline, ver resolverImagem). As contagens com_imagem/
+            // sem_imagem são feitas em persistir() sobre o valor FINAL gravado
+            // (que pode reaproveitar uma imagem já existente via coalesce).
+            $imagem = $this->resolverImagem($item, $stats);
 
             $this->persistir($fonte, $item, $imagem, $matches, $ehRegional, $stats);
         }
@@ -324,6 +433,9 @@ class NoticiaIngestService
         }
 
         $encontrados = [];
+        // Calculado uma vez por texto (lazy): o texto tem palavra política forte?
+        // Gate do match de município v3 — ver abaixo.
+        $temPolitica = null;
 
         foreach ($indice as $termoNorm => $alvos) {
             // Pré-filtro barato antes do regex.
@@ -335,14 +447,26 @@ class NoticiaIngestService
             }
 
             foreach ($alvos as $alvo) {
-                // Match de município v2: para nomes ambíguos/curtos (que colidem
-                // com palavras comuns), só aceita com contexto municipal por
-                // perto — reduz falso-positivo ("Teatro Castro Alves", "laje de
-                // concreto", bairro "Nazaré") sem zerar os matches legítimos.
-                if ($alvo['tipo'] === 'municipio'
-                    && $this->municipioExigeContexto($termoNorm)
-                    && ! $this->municipioTemContexto($norm, $termoNorm)) {
-                    continue;
+                if ($alvo['tipo'] === 'municipio') {
+                    // Match de município v3: a cidade SOZINHA não basta — o texto
+                    // precisa ter conteúdo POLÍTICO forte (mesma régua da política
+                    // regional). Corta o ruído local que só cita a cidade
+                    // (acidente de moto, futebol, obituário, "Shopping Barra").
+                    // Nome do deputado e palavra-chave NÃO passam por este portão
+                    // (citação direta é relevante por si só).
+                    $temPolitica ??= $this->temPalavraPolitica($norm);
+                    if (! $temPolitica) {
+                        continue;
+                    }
+
+                    // v2: nomes ambíguos/curtos (que colidem com palavras comuns)
+                    // ainda exigem contexto municipal por perto — reduz
+                    // falso-positivo ("Teatro Castro Alves", "laje de concreto",
+                    // bairro "Nazaré") sem zerar os matches legítimos.
+                    if ($this->municipioExigeContexto($termoNorm)
+                        && ! $this->municipioTemContexto($norm, $termoNorm)) {
+                        continue;
+                    }
                 }
 
                 // Uma relevância por (deputado, tipo): mantém o maior score.
@@ -846,12 +970,18 @@ class NoticiaIngestService
 
     /**
      * Escada da imagem. Os passos (1) e (2) leem só o que já veio no feed (sem
-     * rede extra); o passo (3) é o CARO — abre a página do artigo. Para política
-     * regional pura ($apenasFeed = true) paramos antes do (3), protegendo o cron.
+     * rede extra) e sempre rodam. O passo (3) é o CARO — abre a página do artigo
+     * atrás de og:image — e roda para TODOS os itens (inclusive regional pura),
+     * mas protegido pelo orçamento GLOBAL do run ({@see podeBuscarOgImage}).
+     *
+     * Economia + convergência: se já existe notícia gravada para esta URL com
+     * imagem, NÃO gasta budget no degrau 3 — devolve null e o coalesce em
+     * persistir() preserva a imagem existente (backfill convergente).
      *
      * @param  array{conteudo:string, url:string, imagens_feed:array<int,string>}  $item
+     * @param  array<string, int>  $stats
      */
-    private function resolverImagem(array $item, bool $apenasFeed = false): ?string
+    private function resolverImagem(array $item, array &$stats): ?string
     {
         // (1) imagens vindas do próprio feed.
         foreach ($item['imagens_feed'] as $url) {
@@ -866,14 +996,58 @@ class NoticiaIngestService
             return $doConteudo;
         }
 
-        // (3) og:image da página do artigo — passo CARO. Pulado para regional
-        // pura; usado só nas notícias que citam o deputado. Sem imagem, o front
-        // cai no placeholder por categoria.
-        if ($apenasFeed) {
+        // (3) og:image da página do artigo — passo CARO.
+        // Se a notícia já tem imagem gravada, não desperdiça budget: o coalesce
+        // em persistir() mantém a existente.
+        if ($this->noticiaJaTemImagem($item['url'])) {
             return null;
         }
 
+        // Sem saldo de budget ou após o deadline de wall-clock → não abre a
+        // página. Sem imagem, o front cai no placeholder por categoria.
+        if (! $this->podeBuscarOgImage()) {
+            return null;
+        }
+
+        // Consome 1 do orçamento por TENTATIVA (sucesso ou falha).
+        $this->ogImageBudget--;
+        $stats['og_image_fetches']++;
+
         return $this->imagemOpenGraph($item['url']);
+    }
+
+    /**
+     * Degrau 3 habilitado? Exige saldo de budget E tempo decorrido abaixo do
+     * deadline de wall-clock (medido do início da coleta). Deadline <= 0 desliga
+     * o teto de tempo (só o budget por contagem limita).
+     */
+    private function podeBuscarOgImage(): bool
+    {
+        if ($this->ogImageBudget <= 0) {
+            return false;
+        }
+
+        if ($this->ogImageDeadlineSegundos <= 0) {
+            return true;
+        }
+
+        $decorrido = microtime(true) - $this->coletaIniciadaEm;
+
+        return $decorrido < $this->ogImageDeadlineSegundos;
+    }
+
+    /**
+     * Já existe notícia gravada para esta URL canônica COM imagem preenchida?
+     * Lookup indexado (url_canonica é UNIQUE) — barato. Usado para pular o degrau
+     * og:image e economizar budget (a imagem existente é preservada no persistir).
+     */
+    private function noticiaJaTemImagem(string $url): bool
+    {
+        return Noticia::query()
+            ->where('url_canonica', $url)
+            ->whereNotNull('imagem_url')
+            ->where('imagem_url', '!=', '')
+            ->exists();
     }
 
     private function imagemDoConteudo(string $html): ?string
@@ -999,16 +1173,27 @@ class NoticiaIngestService
             $noticia->url_canonica = $item['url'];
             // Flag GLOBAL do artigo (recalculada a cada coleta, não via request).
             $noticia->eh_politica_regional = $ehRegional;
+
+            // CRÍTICO: só substitui imagem_url quando o valor recém-resolvido é
+            // NÃO-NULO (coalesce com o existente). Uma falha transitória do degrau
+            // og:image (timeout/403/portal fora do ar) devolve null e NÃO pode
+            // zerar uma imagem boa já gravada. Tradeoff aceito: se o portal trocar
+            // a foto, mantemos a antiga.
+            $imagemFinal = $imagem ?? $noticia->imagem_url;
+
             $noticia->fill([
                 'titulo' => Str::limit($item['titulo'], 255, ''),
                 'resumo' => $item['resumo'] ?: null,
                 'fonte_nome' => $fonte->nome,
                 'fonte_dominio' => $fonte->dominio,
-                'imagem_url' => $imagem,
+                'imagem_url' => $imagemFinal,
                 'categoria' => $fonte->categoria,
                 'publicado_em' => $item['publicado_em'],
             ]);
             $noticia->save();
+
+            // Contagem sobre o valor FINAL (reflete o reaproveitamento de imagem).
+            $imagemFinal ? $stats['com_imagem']++ : $stats['sem_imagem']++;
 
             $novo ? $stats['noticias_novas']++ : $stats['noticias_atualizadas']++;
 

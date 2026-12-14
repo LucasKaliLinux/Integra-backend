@@ -19,6 +19,35 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Escada de imagem — orçamento do degrau og:image
+    |--------------------------------------------------------------------------
+    |
+    | O degrau 3 da escada de imagem (abrir a própria página do artigo atrás de
+    | og:image/twitter:image) é o passo CARO: cada fetch passa pelo SafeHttpGuard
+    | e pode levar até ~12s. Ele agora roda para TODAS as notícias (inclusive
+    | política regional pura), mas protegido por um orçamento GLOBAL compartilhado
+    | por toda a execução de coletar():
+    |
+    | - og_image_budget: nº MÁXIMO de fetches de og:image por execução. Cada
+    |   tentativa (sucesso OU falha) consome 1. Zerado o saldo, o degrau 3 vira
+    |   no-op e a notícia cai no placeholder do front. Controle via
+    |   RADAR_OG_IMAGE_BUDGET. Deputy-matched e regional consomem do MESMO saldo.
+    |
+    | - coleta_deadline_segundos: TETO de wall-clock (do início da coleta) só para
+    |   o degrau og:image. O orçamento por contagem não limita tempo — como cada
+    |   fetch pode levar ~12s, este teto evita estourar o tempo do cron em shared
+    |   hosting. Passado o deadline, o degrau 3 para (NÃO aborta a coleta inteira;
+    |   degraus 1 e 2, que são de graça, seguem rodando). Controle via
+    |   RADAR_COLETA_DEADLINE_SEGUNDOS. Valor conservador por padrão.
+    |
+    */
+
+    'og_image_budget' => (int) env('RADAR_OG_IMAGE_BUDGET', 40),
+
+    'coleta_deadline_segundos' => (int) env('RADAR_COLETA_DEADLINE_SEGUNDOS', 45),
+
+    /*
+    |--------------------------------------------------------------------------
     | Política regional (Bahia)
     |--------------------------------------------------------------------------
     |
