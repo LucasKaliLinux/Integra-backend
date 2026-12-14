@@ -67,6 +67,18 @@ class NoticiaIngestService
         'conceicao', 'bela vista', 'santa luzia', 'santa maria', 'ponto novo',
     ];
 
+    /**
+     * Âncoras de estado-BA para o 3º gate quando a fonte é ESTADUAL: marcam
+     * contexto baiano sem exigir nome de cidade (política estadual: "Governador
+     * da Bahia", "assembleia legislativa", "governo do estado"). Já em forma
+     * normalizada (sem acento/minúsculas). "alagoas" não contém nenhuma delas.
+     *
+     * @var array<int, string>
+     */
+    private const ANCORAS_ESTADO_BA = [
+        'bahia', 'baiano', 'baiana', 'governo do estado', 'assembleia legislativa',
+    ];
+
     // Namespaces comuns em feeds WordPress/RSS.
     private const NS_MEDIA = 'http://search.yahoo.com/mrss/';
 
@@ -78,6 +90,16 @@ class NoticiaIngestService
     private array $indice = [];
 
     /**
+     * Índice GLOBAL de municípios da Bahia (todos os 417), usado só pelo 3º gate
+     * da política regional. Diferente de $indice (que é por deputado): regional é
+     * global, então o "cita cidade da BA" olha o estado inteiro. Montado uma vez
+     * por execução de coleta (chave = nome normalizado; valor irrelevante).
+     *
+     * @var array<string, true>|null
+     */
+    private ?array $indiceMunicipiosBa = null;
+
+    /**
      * Coleta todas as fontes ativas (ou uma só, via $fonteId).
      *
      * @return array<string, int>
@@ -85,6 +107,7 @@ class NoticiaIngestService
     public function coletar(?int $fonteId = null, ?Closure $onProgress = null): array
     {
         $this->indice = $this->construirIndice();
+        $this->indiceMunicipiosBa = $this->construirIndiceMunicipiosBa();
 
         $stats = [
             'fontes_processadas' => 0,
@@ -174,21 +197,31 @@ class NoticiaIngestService
             }
 
             // 1) MATCHING BARATO PRIMEIRO (antes de qualquer fetch de imagem).
-            $matches = $this->casar($item['titulo'].' '.$item['resumo'], $this->indice);
-            if (empty($matches)) {
+            $texto = $item['titulo'].' '.$item['resumo'];
+            $matches = $this->casar($texto, $this->indice);
+            $ehRegional = $this->ehPoliticaRegional($fonte, $texto);
+
+            // Mantém a notícia se ela casa um deputado OU se é política regional
+            // da BA (mesmo sem citar deputado). Antes o short-circuit descartava
+            // tudo que não casava deputado.
+            if (empty($matches) && ! $ehRegional) {
                 continue;
             }
             $stats['itens_casados']++;
 
-            // 2) Só agora a escada da imagem (cara) para os poucos que casaram.
-            $imagem = $this->resolverImagem($item);
+            // 2) Escada da imagem. Para política regional PURA (não casa nenhum
+            // deputado), resolve a imagem só pelos campos do feed — NÃO abre a
+            // página do artigo atrás de og:image (passo caro que protege o cron).
+            // Quando casa deputado, mantém a escada completa (como hoje).
+            $apenasFeed = empty($matches);
+            $imagem = $this->resolverImagem($item, $apenasFeed);
             if ($imagem) {
                 $stats['com_imagem']++;
             } else {
                 $stats['sem_imagem']++;
             }
 
-            $this->persistir($fonte, $item, $imagem, $matches, $stats);
+            $this->persistir($fonte, $item, $imagem, $matches, $ehRegional, $stats);
         }
     }
 
@@ -222,6 +255,35 @@ class NoticiaIngestService
 
         foreach (DB::table('deputado_termos_radar')->get(['deputado_id', 'termo']) as $t) {
             $this->adicionarTermo($indice, $t->termo, (int) $t->deputado_id, 'palavra_chave', self::SCORE_PALAVRA);
+        }
+
+        return $indice;
+    }
+
+    /**
+     * Índice GLOBAL de municípios da BA (IBGE 29xxxxx) para o 3º gate regional.
+     * Chave = nome normalizado (sem acento/minúsculo, sem sufixo "(BA)"); o valor
+     * só existe para deduplicar homônimos. Nomes curtos demais são descartados
+     * (mesmo piso MIN_TERMO do índice por deputado).
+     *
+     * @return array<string, true>
+     */
+    private function construirIndiceMunicipiosBa(): array
+    {
+        $indice = [];
+
+        $nomes = DB::table('municipios')
+            ->whereBetween('id_municipio', [2900000, 2999999])
+            ->pluck('nome');
+
+        foreach ($nomes as $nome) {
+            // Remove sufixo de UF: "Santo Antônio de Jesus (BA)" -> "...Jesus".
+            $nome = preg_replace('/\s*\([A-Za-z]{2}\)\s*$/', '', (string) $nome);
+            $norm = $this->normalizar((string) $nome);
+            if (mb_strlen($norm) < self::MIN_TERMO) {
+                continue;
+            }
+            $indice[$norm] = true;
         }
 
         return $indice;
@@ -297,6 +359,142 @@ class NoticiaIngestService
     private function temFronteiraDePalavra(string $haystack, string $needle): bool
     {
         return (bool) preg_match('/\b'.preg_quote($needle, '/').'\b/', $haystack);
+    }
+
+    /**
+     * Política regional da Bahia: a notícia qualifica quando os TRÊS gates batem:
+     *  (gate 1) a fonte tem abrangência local/regional/estadual — NUNCA
+     *           nacional, NUNCA NULL (nacional/sem abrangência não vira regional);
+     *  (gate 2) o texto contém ao menos uma palavra política FORTE
+     *           (config radar.palavras_politicas); E
+     *  (gate 3) o texto tem contexto geográfico baiano:
+     *           - fonte municipal/regional (local por natureza): exige citar um
+     *             MUNICÍPIO da BA;
+     *           - fonte estadual: município da BA OU uma ÂNCORA de estado-BA
+     *             ("Bahia"/"baiano(a)"/"governo do estado"/"assembleia
+     *             legislativa"), para não cortar política estadual sem cidade
+     *             ("Governador da Bahia...", "ALBA...", "UPB: Otto Alencar...").
+     *
+     * O 3º gate corta o ruído que o spike revelou: fonte baiana também publica
+     * notícia nacional/de outro estado ("Governador de Alagoas renuncia",
+     * "pauta no Congresso") — passam nos gates 1+2 mas não nomeiam cidade da BA
+     * nem têm âncora baiana (Alagoas não é Bahia).
+     *
+     * Todos os gates reusam a MESMA normalização (acento-insensível) + fronteira
+     * de palavra do matching de deputado. O match de município reaplica a
+     * desambiguação do match v2 (nomes ambíguos/curtos exigem contexto municipal),
+     * então "Teatro Castro Alves"/"laje de concreto" NÃO satisfazem o gate.
+     */
+    public function ehPoliticaRegional(RadarFonte $fonte, string $texto): bool
+    {
+        // Gate 1: abrangência local/regional/estadual.
+        if (! in_array($fonte->abrangencia, ['municipal', 'regional', 'estadual'], true)) {
+            return false;
+        }
+
+        $norm = $this->normalizar($texto);
+        if ($norm === '') {
+            return false;
+        }
+
+        // Gate 2: palavra política forte.
+        if (! $this->temPalavraPolitica($norm)) {
+            return false;
+        }
+
+        // Gate 3: contexto geográfico baiano.
+        return $this->temContextoBahia($fonte, $norm);
+    }
+
+    /**
+     * Gate 3: contexto geográfico da BA no texto (já normalizado).
+     * Cita um município da BA (qualquer abrangência) OU, quando a fonte é
+     * ESTADUAL baiana, traz uma âncora de estado-BA (dispensa nomear cidade).
+     */
+    private function temContextoBahia(RadarFonte $fonte, string $norm): bool
+    {
+        if ($this->citaMunicipioBa($norm)) {
+            return true;
+        }
+
+        return $fonte->abrangencia === 'estadual' && $this->temAncoraEstadualBahia($norm);
+    }
+
+    /**
+     * Âncora de estado-BA: marcador de que a matéria é da Bahia mesmo sem nomear
+     * cidade. Só vale para fonte estadual (ver {@see temContextoBahia}). Reusa a
+     * fronteira de palavra — "Alagoas" NÃO contém nenhuma destas âncoras, então
+     * "Governador de Alagoas..." num veículo BA estadual segue CORTADO.
+     */
+    private function temAncoraEstadualBahia(string $norm): bool
+    {
+        foreach (self::ANCORAS_ESTADO_BA as $ancora) {
+            $ancoraNorm = $this->normalizar($ancora);
+            if (strpos($norm, $ancoraNorm) === false) {
+                continue;
+            }
+            if ($this->temFronteiraDePalavra($norm, $ancoraNorm)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Gate 2: o texto (já normalizado) contém ao menos uma palavra política forte.
+     */
+    private function temPalavraPolitica(string $norm): bool
+    {
+        foreach ((array) config('radar.palavras_politicas', []) as $palavra) {
+            $palavraNorm = $this->normalizar((string) $palavra);
+            if ($palavraNorm === '') {
+                continue;
+            }
+            // Pré-filtro barato antes do regex de fronteira.
+            if (strpos($norm, $palavraNorm) === false) {
+                continue;
+            }
+            if ($this->temFronteiraDePalavra($norm, $palavraNorm)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Gate 3: o texto (já normalizado) cita ao menos um município da BA. Reusa a
+     * MESMA disciplina do match de município do deputado — fronteira de palavra e,
+     * para nomes ambíguos/curtos (Laje, Barra, Castro Alves...), exigência de
+     * contexto municipal por perto. O índice é global (todos os 417 municípios),
+     * montado uma vez por coleta.
+     */
+    private function citaMunicipioBa(string $norm): bool
+    {
+        if ($this->indiceMunicipiosBa === null) {
+            $this->indiceMunicipiosBa = $this->construirIndiceMunicipiosBa();
+        }
+
+        foreach ($this->indiceMunicipiosBa as $termoNorm => $_) {
+            // Pré-filtro barato antes do regex.
+            if (strpos($norm, $termoNorm) === false) {
+                continue;
+            }
+            if (! $this->temFronteiraDePalavra($norm, $termoNorm)) {
+                continue;
+            }
+            // Desambiguação v2: nome ambíguo/curto só vale com contexto municipal
+            // ("Teatro Castro Alves"/"laje de concreto" falham aqui).
+            if ($this->municipioExigeContexto($termoNorm)
+                && ! $this->municipioTemContexto($norm, $termoNorm)) {
+                continue;
+            }
+
+            return true;
+        }
+
+        return false;
     }
 
     /**
@@ -647,9 +845,13 @@ class NoticiaIngestService
     // ------------------------------------------------------------------
 
     /**
+     * Escada da imagem. Os passos (1) e (2) leem só o que já veio no feed (sem
+     * rede extra); o passo (3) é o CARO — abre a página do artigo. Para política
+     * regional pura ($apenasFeed = true) paramos antes do (3), protegendo o cron.
+     *
      * @param  array{conteudo:string, url:string, imagens_feed:array<int,string>}  $item
      */
-    private function resolverImagem(array $item): ?string
+    private function resolverImagem(array $item, bool $apenasFeed = false): ?string
     {
         // (1) imagens vindas do próprio feed.
         foreach ($item['imagens_feed'] as $url) {
@@ -658,13 +860,19 @@ class NoticiaIngestService
             }
         }
 
-        // (2) primeira <img> GRANDE dentro do content:encoded.
+        // (2) primeira <img> GRANDE dentro do content:encoded (ainda sem rede extra).
         $doConteudo = $this->imagemDoConteudo($item['conteudo']);
         if ($doConteudo) {
             return $doConteudo;
         }
 
-        // (3) og:image da página do artigo (só para as poucas notícias casadas).
+        // (3) og:image da página do artigo — passo CARO. Pulado para regional
+        // pura; usado só nas notícias que citam o deputado. Sem imagem, o front
+        // cai no placeholder por categoria.
+        if ($apenasFeed) {
+            return null;
+        }
+
         return $this->imagemOpenGraph($item['url']);
     }
 
@@ -780,15 +988,17 @@ class NoticiaIngestService
      * @param  array<int, array{deputado_id:int, tipo:string, termo:string, score:int}>  $matches
      * @param  array<string, int>  $stats
      */
-    private function persistir(RadarFonte $fonte, array $item, ?string $imagem, array $matches, array &$stats): void
+    private function persistir(RadarFonte $fonte, array $item, ?string $imagem, array $matches, bool $ehRegional, array &$stats): void
     {
-        DB::transaction(function () use ($fonte, $item, $imagem, $matches, &$stats) {
+        DB::transaction(function () use ($fonte, $item, $imagem, $matches, $ehRegional, &$stats) {
             $noticia = Noticia::firstOrNew(['url_canonica' => $item['url']]);
             $novo = ! $noticia->exists;
 
             // FKs/controle atribuídos no service, nunca via fill() (mass assignment).
             $noticia->radar_fonte_id = $fonte->id;
             $noticia->url_canonica = $item['url'];
+            // Flag GLOBAL do artigo (recalculada a cada coleta, não via request).
+            $noticia->eh_politica_regional = $ehRegional;
             $noticia->fill([
                 'titulo' => Str::limit($item['titulo'], 255, ''),
                 'resumo' => $item['resumo'] ?: null,

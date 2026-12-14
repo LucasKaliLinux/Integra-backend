@@ -23,6 +23,19 @@ class RadarTest extends TestCase
 
     private const FEED_URL = 'https://feeds.radar-teste.local/feed';
 
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        // Slate limpa: o banco de dev pode conter notícias reais (ex.: do spike do
+        // Radar). Como a política regional é GLOBAL, elas apareceriam no feed de
+        // qualquer deputado e furariam os assertJsonCount/contagens. Removido
+        // DENTRO da transação do teste (DatabaseTransactions faz rollback no fim),
+        // então os dados reais do banco são preservados. As relevâncias somem por
+        // cascade (FK noticia_id cascadeOnDelete).
+        Noticia::query()->delete();
+    }
+
     private function criarDeputado(string $nome): Deputado
     {
         $deputado = Deputado::create([
@@ -38,11 +51,12 @@ class RadarTest extends TestCase
         return $deputado;
     }
 
-    private function criarMunicipio(string $nome): int
+    private function criarMunicipio(string $nome, int $codigo = 2999001): int
     {
         // id_municipio é o código IBGE (coluna sem AUTO_INCREMENT). Insere via
         // query builder — o Model Municipio tem incrementing=true e zeraria a PK.
-        $codigo = 2999001;
+        // Códigos de teste ficam ACIMA do maior IBGE-BA real (2933604) p/ não
+        // colidir com os 417 municípios de verdade já carregados no banco.
         DB::table('municipios')->insert([
             'id_municipio' => $codigo,
             'nome' => $nome,
@@ -52,7 +66,7 @@ class RadarTest extends TestCase
         return $codigo;
     }
 
-    private function criarFonte(): RadarFonte
+    private function criarFonte(string $abrangencia = 'estadual'): RadarFonte
     {
         $fonte = new RadarFonte;
         $fonte->fill([
@@ -61,7 +75,7 @@ class RadarTest extends TestCase
             'url_feed' => self::FEED_URL,
             'dominio' => 'radar-teste.local',
             'categoria' => 'politica',
-            'abrangencia' => 'estadual',
+            'abrangencia' => $abrangencia,
             'ativo' => true,
             'bloqueada' => false,
         ]);
@@ -176,7 +190,10 @@ XML;
         $outroDeputado = $this->criarDeputado('Outro Deputado');
         $outroUser = User::factory()->create(['deputado_id' => $outroDeputado->id, 'ativo' => true]);
 
-        $fonte = $this->criarFonte();
+        // Fonte NACIONAL: a notícia NÃO vira política regional, então o único
+        // motivo de ela aparecer no feed é a relevância (citação) — isola o teste
+        // no escopo por deputado. O compartilhamento de regional tem testes à parte.
+        $fonte = $this->criarFonte('nacional');
         Http::fake([
             self::FEED_URL => Http::response($this->rssDeTeste('Zorgnopolis'), 200),
         ]);
@@ -454,5 +471,403 @@ XML;
         $this->assertDatabaseMissing('noticias', [
             'url_canonica' => 'https://radar-teste.local/noticia/zorgnopolis-2018',
         ]);
+    }
+
+    // ------------------------------------------------------------------
+    // Política regional da Bahia (eh_politica_regional)
+    // ------------------------------------------------------------------
+
+    /** Monta um RSS de 1 item (abrangência vem da fonte, não do feed). */
+    private function rssItemUnico(string $titulo, string $url, string $pubDate, string $descricao = 'Conteúdo.'): string
+    {
+        return <<<XML
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>Veículo de Teste</title>
+    <item>
+      <title>{$titulo}</title>
+      <link>{$url}</link>
+      <description>{$descricao}</description>
+      <pubDate>{$pubDate}</pubDate>
+    </item>
+  </channel>
+</rss>
+XML;
+    }
+
+    public function test_fonte_nacional_com_palavra_politica_nao_vira_regional(): void
+    {
+        // Deputado sem município casado e nome aleatório: nada casa por relevância.
+        $this->criarDeputado('Deputado Radar');
+        $fonte = $this->criarFonte('nacional');
+
+        Http::fake([
+            self::FEED_URL => Http::response($this->rssItemUnico(
+                'Prefeito anuncia novas obras no interior',
+                'https://radar-teste.local/noticia/nacional-prefeito',
+                now()->subDay()->toRssString(),
+            ), 200),
+        ]);
+
+        $stats = app(NoticiaIngestService::class)->coletar($fonte->id);
+
+        // Gate 1 (abrangência nacional) reprova — não casa, não é regional.
+        $this->assertSame(0, $stats['itens_casados']);
+        $this->assertSame(0, Noticia::where('radar_fonte_id', $fonte->id)->count());
+    }
+
+    public function test_fonte_regional_sem_palavra_politica_nao_vira_regional(): void
+    {
+        $this->criarDeputado('Deputado Radar');
+        $fonte = $this->criarFonte('regional');
+
+        Http::fake([
+            self::FEED_URL => Http::response($this->rssItemUnico(
+                'Chuva forte alaga bairro e deixa moradores ilhados',
+                'https://radar-teste.local/noticia/chuva-alaga',
+                now()->subDay()->toRssString(),
+            ), 200),
+        ]);
+
+        $stats = app(NoticiaIngestService::class)->coletar($fonte->id);
+
+        // Gate 2 (sem palavra política) reprova.
+        $this->assertSame(0, $stats['itens_casados']);
+        $this->assertSame(0, Noticia::where('radar_fonte_id', $fonte->id)->count());
+    }
+
+    public function test_fonte_ba_com_palavra_politica_mas_sem_municipio_ba_nao_vira_regional(): void
+    {
+        // O ruído que o spike revelou: fonte baiana publicando política NACIONAL /
+        // de outro estado. Passa nos gates 1 e 2, mas NÃO nomeia cidade da BA.
+        $this->criarDeputado('Deputado Radar');
+        $fonte = $this->criarFonte('estadual');
+
+        Http::fake([
+            self::FEED_URL => Http::response($this->rssItemUnico(
+                'Governador de Alagoas renuncia e Congresso define pauta de ministros',
+                'https://radar-teste.local/noticia/alagoas-congresso',
+                now()->subDay()->toRssString(),
+            ), 200),
+        ]);
+
+        $stats = app(NoticiaIngestService::class)->coletar($fonte->id);
+
+        // Gate 3 (sem município da BA) reprova.
+        $this->assertSame(0, $stats['itens_casados']);
+        $this->assertSame(0, Noticia::where('radar_fonte_id', $fonte->id)->count());
+    }
+
+    public function test_gate3_nome_ambiguo_sem_contexto_municipal_nao_satisfaz(): void
+    {
+        // "Laje" é município da BA, mas ambíguo: sem contexto municipal por perto,
+        // o 3º gate reusa a desambiguação v2 e NÃO conta como citação de cidade.
+        $this->criarDeputado('Deputado Radar');
+        $this->criarMunicipio('Laje');
+        $fonte = $this->criarFonte('estadual');
+
+        Http::fake([
+            self::FEED_URL => Http::response($this->rssItemUnico(
+                'Deputado comenta obra sobre laje de concreto na estrada estadual',
+                'https://radar-teste.local/noticia/laje-ambigua',
+                now()->subDay()->toRssString(),
+            ), 200),
+        ]);
+
+        $stats = app(NoticiaIngestService::class)->coletar($fonte->id);
+
+        // Gate 2 passa ('deputado'), mas gate 3 falha: "laje" sem contexto.
+        $this->assertSame(0, $stats['itens_casados']);
+        $this->assertSame(0, Noticia::where('radar_fonte_id', $fonte->id)->count());
+    }
+
+    public function test_ajuste1_disputa_partidaria_vira_regional(): void
+    {
+        $this->criarDeputado('Deputado Radar');
+        $this->criarMunicipio('Vitória da Conquista', 2999003);
+        $fonte = $this->criarFonte('estadual');
+
+        Http::fake([
+            self::FEED_URL => Http::response($this->rssItemUnico(
+                'Partido e oposição selam aliança política em Vitória da Conquista',
+                'https://radar-teste.local/noticia/disputa-partidaria',
+                now()->subDay()->toRssString(),
+            ), 200),
+        ]);
+
+        $stats = app(NoticiaIngestService::class)->coletar($fonte->id);
+
+        // Palavras novas (partido/oposição/aliança política) + município BA.
+        $this->assertSame(1, $stats['itens_casados']);
+        $noticia = Noticia::where('radar_fonte_id', $fonte->id)->sole();
+        $this->assertTrue($noticia->eh_politica_regional);
+    }
+
+    public function test_ajuste1_pre_candidato_palanque_vira_regional(): void
+    {
+        $this->criarDeputado('Deputado Radar');
+        $this->criarMunicipio('Feira de Santana', 2999004);
+        $fonte = $this->criarFonte('estadual');
+
+        Http::fake([
+            self::FEED_URL => Http::response($this->rssItemUnico(
+                'Pré-candidato lança palanque em Feira de Santana para o pleito',
+                'https://radar-teste.local/noticia/pre-candidato-palanque',
+                now()->subDay()->toRssString(),
+            ), 200),
+        ]);
+
+        $stats = app(NoticiaIngestService::class)->coletar($fonte->id);
+
+        $this->assertSame(1, $stats['itens_casados']);
+        $noticia = Noticia::where('radar_fonte_id', $fonte->id)->sole();
+        $this->assertTrue($noticia->eh_politica_regional);
+    }
+
+    public function test_ajuste2_fonte_estadual_com_ancora_bahia_sem_cidade_vira_regional(): void
+    {
+        // Política estadual baiana SEM nomear cidade: fonte estadual + palavra
+        // política + âncora de estado-BA ("Bahia") -> é regional.
+        $this->criarDeputado('Deputado Radar');
+        $fonte = $this->criarFonte('estadual');
+
+        Http::fake([
+            self::FEED_URL => Http::response($this->rssItemUnico(
+                'Governador da Bahia anuncia novo secretariado do governo do estado',
+                'https://radar-teste.local/noticia/estadual-bahia',
+                now()->subDay()->toRssString(),
+            ), 200),
+        ]);
+
+        $stats = app(NoticiaIngestService::class)->coletar($fonte->id);
+
+        $this->assertSame(1, $stats['itens_casados']);
+        $noticia = Noticia::where('radar_fonte_id', $fonte->id)->sole();
+        $this->assertTrue($noticia->eh_politica_regional);
+    }
+
+    public function test_ajuste2_fonte_estadual_so_alagoas_sem_ancora_nao_vira_regional(): void
+    {
+        // CRÍTICO: veículo BA estadual publicando política de OUTRO estado. Passa
+        // gates 1+2, mas "Alagoas" não é município BA nem âncora de estado-BA.
+        $this->criarDeputado('Deputado Radar');
+        $fonte = $this->criarFonte('estadual');
+
+        Http::fake([
+            self::FEED_URL => Http::response($this->rssItemUnico(
+                'Governador de Alagoas renúncia ao cargo após disputa partidária',
+                'https://radar-teste.local/noticia/so-alagoas',
+                now()->subDay()->toRssString(),
+            ), 200),
+        ]);
+
+        $stats = app(NoticiaIngestService::class)->coletar($fonte->id);
+
+        $this->assertSame(0, $stats['itens_casados']);
+        $this->assertSame(0, Noticia::where('radar_fonte_id', $fonte->id)->count());
+    }
+
+    public function test_fonte_regional_com_palavra_politica_persiste_sem_relevancia(): void
+    {
+        $deputado = $this->criarDeputado('Deputado Radar');
+        // Município da BA no banco, porém NÃO acompanhado pelo deputado: satisfaz
+        // o 3º gate (regional global) sem gerar relevância do gabinete.
+        $this->criarMunicipio('Zorgnopolis');
+        $fonte = $this->criarFonte('estadual');
+
+        Http::fake([
+            self::FEED_URL => Http::response($this->rssItemUnico(
+                'Prefeitura de Zorgnopolis reajusta salário dos vereadores',
+                'https://radar-teste.local/noticia/regional-pura',
+                now()->subDay()->toRssString(),
+            ), 200),
+        ]);
+
+        $stats = app(NoticiaIngestService::class)->coletar($fonte->id);
+
+        $this->assertSame(1, $stats['itens_casados']);
+        $this->assertSame(1, $stats['noticias_novas']);
+
+        $noticia = Noticia::where('radar_fonte_id', $fonte->id)->sole();
+        $this->assertTrue($noticia->eh_politica_regional);
+        // Regional pura NÃO cria relevância por gabinete.
+        $this->assertSame(0, NoticiaRelevancia::where('noticia_id', $noticia->id)->count());
+        $this->assertSame(0, NoticiaRelevancia::where('deputado_id', $deputado->id)->count());
+    }
+
+    public function test_noticia_que_cita_deputado_e_regional_vira_uma_linha_com_flag_e_relevancia(): void
+    {
+        $deputado = $this->criarDeputado('Deputado Radar');
+        $user = User::factory()->create(['deputado_id' => $deputado->id, 'ativo' => true]);
+        $codigoMunicipio = $this->criarMunicipio('Zorgnopolis');
+        $deputado->municipios()->attach($codigoMunicipio, ['user_id' => $user->id]);
+
+        $fonte = $this->criarFonte('estadual');
+
+        Http::fake([
+            self::FEED_URL => Http::response($this->rssItemUnico(
+                'Prefeitura de Zorgnopolis anuncia novas obras',
+                'https://radar-teste.local/noticia/cita-e-regional',
+                now()->subDay()->toRssString(),
+            ), 200),
+        ]);
+
+        app(NoticiaIngestService::class)->coletar($fonte->id);
+
+        // 1 linha: flag true + relevância normal (dedupe por url_canonica).
+        $noticia = Noticia::where('radar_fonte_id', $fonte->id)->sole();
+        $this->assertTrue($noticia->eh_politica_regional);
+        $this->assertSame(1, NoticiaRelevancia::where('noticia_id', $noticia->id)->count());
+
+        // Aparece UMA vez no feed do deputado.
+        $this->actingAs($user, 'sanctum');
+        $this->getJson('/api/me/radar')
+            ->assertStatus(200)
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.eh_politica_regional', true)
+            ->assertJsonPath('data.0.relevancia.tipo', 'municipio');
+    }
+
+    public function test_feed_mistura_regionais_e_citacoes_com_janelas_e_ordenacao_propria(): void
+    {
+        config([
+            'radar.recencia_meses' => 12,
+            'radar.politica_regional_recencia_dias' => 45,
+        ]);
+
+        $deputado = $this->criarDeputado('Deputado Radar');
+        $user = User::factory()->create(['deputado_id' => $deputado->id, 'ativo' => true]);
+        $codigoMunicipio = $this->criarMunicipio('Zorgnopolis');
+        $deputado->municipios()->attach($codigoMunicipio, ['user_id' => $user->id]);
+
+        // Município da BA citado pelo item REGIONAL puro (satisfaz o 3º gate),
+        // sem ser acompanhado pelo deputado (não vira citação/relevância).
+        $this->criarMunicipio('Vilaregional', 2999002);
+
+        $fonte = $this->criarFonte('estadual');
+
+        $hoje = now()->startOfDay();
+        $citacaoHoje = $hoje->copy()->addHours(8)->toRssString();   // cedo
+        $regionalHoje = $hoje->copy()->addHours(10)->toRssString(); // mais tarde
+        $regional60 = now()->subDays(60)->toRssString();            // fora dos 45d
+        $citacao300 = now()->subDays(300)->toRssString();           // dentro dos 12m
+
+        $rss = <<<XML
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>Veículo de Teste</title>
+    <item>
+      <title>Prefeitura de Zorgnopolis entrega escola</title>
+      <link>https://radar-teste.local/noticia/citacao-hoje</link>
+      <description>Obra.</description>
+      <pubDate>{$citacaoHoje}</pubDate>
+    </item>
+    <item>
+      <title>Governador visita obras em Vilaregional</title>
+      <link>https://radar-teste.local/noticia/regional-hoje</link>
+      <description>Agenda.</description>
+      <pubDate>{$regionalHoje}</pubDate>
+    </item>
+    <item>
+      <title>Prefeito inaugura praça em Vilaregional</title>
+      <link>https://radar-teste.local/noticia/regional-60dias</link>
+      <description>Evento.</description>
+      <pubDate>{$regional60}</pubDate>
+    </item>
+    <item>
+      <title>Prefeitura de Zorgnopolis reforma unidade de saúde</title>
+      <link>https://radar-teste.local/noticia/citacao-300dias</link>
+      <description>Reforma.</description>
+      <pubDate>{$citacao300}</pubDate>
+    </item>
+  </channel>
+</rss>
+XML;
+
+        Http::fake([self::FEED_URL => Http::response($rss, 200)]);
+        app(NoticiaIngestService::class)->coletar($fonte->id);
+
+        $this->actingAs($user, 'sanctum');
+        $response = $this->getJson('/api/me/radar')->assertStatus(200);
+
+        // 3 itens: regional de 60 dias cai pela janela de 45 dias.
+        $response->assertJsonCount(3, 'data');
+        $urls = array_column($response->json('data'), 'url');
+        $this->assertNotContains('https://radar-teste.local/noticia/regional-60dias', $urls);
+
+        // Ordenação: mesmo dia -> citação acima do regional (apesar da citação
+        // ser mais cedo); depois, a citação antiga (300 dias).
+        $this->assertSame('https://radar-teste.local/noticia/citacao-hoje', $urls[0]);
+        $this->assertSame('https://radar-teste.local/noticia/regional-hoje', $urls[1]);
+        $this->assertSame('https://radar-teste.local/noticia/citacao-300dias', $urls[2]);
+
+        // O regional de hoje aparece sem relevância (não cita o deputado).
+        $this->assertNull($response->json('data.1.relevancia'));
+        $this->assertTrue($response->json('data.1.eh_politica_regional'));
+    }
+
+    public function test_regional_que_cita_outro_deputado_nao_expoe_relevancia_para_terceiro(): void
+    {
+        $deputadoA = $this->criarDeputado('Deputado A');
+        $userA = User::factory()->create(['deputado_id' => $deputadoA->id, 'ativo' => true]);
+
+        $deputadoB = $this->criarDeputado('Deputado B');
+        $userB = User::factory()->create(['deputado_id' => $deputadoB->id, 'ativo' => true]);
+        $codigoMunicipio = $this->criarMunicipio('Zorgnopolis');
+        $deputadoB->municipios()->attach($codigoMunicipio, ['user_id' => $userB->id]);
+
+        $fonte = $this->criarFonte('estadual');
+
+        Http::fake([
+            self::FEED_URL => Http::response($this->rssItemUnico(
+                'Prefeitura de Zorgnopolis anuncia obras',
+                'https://radar-teste.local/noticia/regional-cita-b',
+                now()->subDay()->toRssString(),
+            ), 200),
+        ]);
+
+        app(NoticiaIngestService::class)->coletar($fonte->id);
+
+        // Deputado A: vê a notícia (é regional), mas SEM a relevância do B.
+        $this->actingAs($userA, 'sanctum');
+        $this->getJson('/api/me/radar')
+            ->assertStatus(200)
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.eh_politica_regional', true)
+            ->assertJsonPath('data.0.relevancia', null);
+
+        // Deputado B: vê a notícia COM a própria relevância (município).
+        $this->actingAs($userB, 'sanctum');
+        $this->getJson('/api/me/radar')
+            ->assertStatus(200)
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.relevancia.tipo', 'municipio');
+    }
+
+    public function test_resumo_hoje_citacoes_nome_nao_infla_com_regionais(): void
+    {
+        $deputado = $this->criarDeputado('Deputado Radar');
+        $user = User::factory()->create(['deputado_id' => $deputado->id, 'ativo' => true]);
+        $this->criarMunicipio('Zorgnopolis');
+
+        $fonte = $this->criarFonte('estadual');
+
+        // Item regional puro (hoje): cria notícia com flag, mas NENHUMA relevância.
+        Http::fake([
+            self::FEED_URL => Http::response($this->rssItemUnico(
+                'Prefeitura de Zorgnopolis reajusta salário dos vereadores',
+                'https://radar-teste.local/noticia/regional-hoje-resumo',
+                now()->toRssString(),
+            ), 200),
+        ]);
+
+        app(NoticiaIngestService::class)->coletar($fonte->id);
+
+        $this->actingAs($user, 'sanctum');
+        $this->getJson('/api/me/resumo-hoje')
+            ->assertStatus(200)
+            ->assertJsonPath('citacoes_nome', 0);
     }
 }

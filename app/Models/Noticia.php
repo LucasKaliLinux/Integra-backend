@@ -23,6 +23,8 @@ class Noticia extends Model
 
     protected $casts = [
         'publicado_em' => 'datetime',
+        // Flag GLOBAL do artigo: setada no service (nunca via fill() de request).
+        'eh_politica_regional' => 'boolean',
     ];
 
     public function fonte(): BelongsTo

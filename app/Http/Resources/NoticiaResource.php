@@ -30,6 +30,10 @@ class NoticiaResource extends JsonResource
                 'tipo' => $relevancia->tipo_match,
                 'termo' => $relevancia->termo,
             ] : null,
+            // Flag GLOBAL do artigo (política regional da BA). NÃO sintetiza uma
+            // relevância falsa — `relevancia` continua sendo o contrato honesto
+            // por deputado (null quando a notícia não cita o gabinete).
+            'eh_politica_regional' => (bool) $this->eh_politica_regional,
             'publicado_em' => $this->publicado_em?->format('d/m/Y H:i'),
         ];
     }
