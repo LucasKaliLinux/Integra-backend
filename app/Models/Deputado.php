@@ -12,6 +12,7 @@ class Deputado extends Model
     protected $fillable = [
         'titulo_eleitoral',
         'nome',
+        'nome_urna',
         'partido',
         'cargo',
         'ativo',

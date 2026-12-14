@@ -126,6 +126,7 @@ class OnboardingService
                     ['titulo_eleitoral' => $titulo],
                     [
                         'nome' => $candidatura->nome ?? $titulo,
+                        'nome_urna' => $candidatura->nome_urna ?? null,
                         'partido' => $candidatura->sigla_partido ?? null,
                         'cargo' => $candidatura->cargo ?? null,
                         'ativo' => true,

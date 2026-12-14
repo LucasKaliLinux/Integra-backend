@@ -355,6 +355,35 @@ XML;
         $this->assertSame('nome', $relevancia->tipo_match);
     }
 
+    public function test_nome_urna_casa_como_tipo_match_nome(): void
+    {
+        // A imprensa cita o deputado pelo nome de URNA ("Rogério Andrade"), não
+        // pelo nome de cartório. O nome de urna é indexado como 'nome' e deve
+        // casar sozinho, com tipo_match = 'nome' (conta na linha-resumo).
+        $deputado = $this->criarDeputado('Andre Rogerio De Araujo Andrade');
+        $deputado->nome_urna = 'Zarvoxano Urnabonfim';
+        $deputado->save();
+
+        $user = User::factory()->create(['deputado_id' => $deputado->id, 'ativo' => true]);
+
+        $fonte = $this->criarFonte('nacional'); // nacional: isola do ramo regional.
+
+        Http::fake([
+            self::FEED_URL => Http::response($this->rssItemUnico(
+                'Zarvoxano Urnabonfim é eleito presidente de comissão na Casa',
+                'https://radar-teste.local/noticia/nome-urna-casa',
+                now()->subDay()->toRssString(),
+            ), 200),
+        ]);
+
+        $stats = app(NoticiaIngestService::class)->coletar($fonte->id);
+
+        $this->assertSame(1, $stats['itens_casados']);
+        $relevancia = NoticiaRelevancia::where('deputado_id', $deputado->id)->sole();
+        $this->assertSame('nome', $relevancia->tipo_match);
+        $this->assertSame('Zarvoxano Urnabonfim', $relevancia->termo);
+    }
+
     public function test_municipio_curto_so_casa_com_conector_municipal(): void
     {
         $deputado = $this->criarDeputado('Deputado Radar');

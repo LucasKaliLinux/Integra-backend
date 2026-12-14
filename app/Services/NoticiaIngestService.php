@@ -345,8 +345,14 @@ class NoticiaIngestService
     {
         $indice = [];
 
-        foreach (Deputado::query()->get(['id', 'nome']) as $dep) {
+        foreach (Deputado::query()->get(['id', 'nome', 'nome_urna']) as $dep) {
             $this->adicionarTermo($indice, $dep->nome, $dep->id, 'nome', self::SCORE_NOME);
+            // Nome de urna (TSE): a imprensa cita o deputado pelo nome de urna
+            // ("Rogério Andrade"), não pelo nome de cartório. Indexado como 'nome'
+            // — mesmo peso e mesma linha-resumo. Null/curto é filtrado em
+            // adicionarTermo; a dedup por chave deputado:tipo em casar() impede
+            // que nome + nome_urna contem em dobro.
+            $this->adicionarTermo($indice, $dep->nome_urna, $dep->id, 'nome', self::SCORE_NOME);
         }
 
         // Municípios acompanhados por cada deputado (user_municipios).
