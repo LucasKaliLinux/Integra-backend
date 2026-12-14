@@ -362,8 +362,16 @@ class NoticiaIngestService
             $this->adicionarTermo($indice, $nome, (int) $m->deputado_id, 'municipio', self::SCORE_MUNICIPIO);
         }
 
-        foreach (DB::table('deputado_termos_radar')->get(['deputado_id', 'termo']) as $t) {
-            $this->adicionarTermo($indice, $t->termo, (int) $t->deputado_id, 'palavra_chave', self::SCORE_PALAVRA);
+        foreach (DB::table('deputado_termos_radar')->get(['deputado_id', 'termo', 'tipo']) as $t) {
+            // Termo tipo 'nome' (apelido/nome de urna) casa como citação ao NOME
+            // — mesmo peso do nome de cartório e conta na linha-resumo
+            // ("menções ao seu nome"). Demais termos seguem como "Tema de
+            // interesse" (palavra_chave).
+            if ($t->tipo === 'nome') {
+                $this->adicionarTermo($indice, $t->termo, (int) $t->deputado_id, 'nome', self::SCORE_NOME);
+            } else {
+                $this->adicionarTermo($indice, $t->termo, (int) $t->deputado_id, 'palavra_chave', self::SCORE_PALAVRA);
+            }
         }
 
         return $indice;

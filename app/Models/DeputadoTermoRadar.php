@@ -11,6 +11,7 @@ class DeputadoTermoRadar extends Model
 
     protected $fillable = [
         'termo',
+        'tipo',
     ];
 
     public function deputado(): BelongsTo
