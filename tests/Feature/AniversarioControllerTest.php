@@ -7,6 +7,7 @@ use App\Models\Deputado;
 use App\Models\Lideranca;
 use App\Models\Municipio;
 use App\Models\User;
+use Carbon\Carbon;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Tests\Concerns\CriaGabineteDeTeste;
 use Tests\TestCase;
@@ -31,7 +32,7 @@ class AniversarioControllerTest extends TestCase
         return $deputado;
     }
 
-    private function criarLideranca(Deputado $deputado, User $user, string $nome, ?string $dataNascimento, string $alinhamento = 'aliado'): Lideranca
+    private function criarLideranca(Deputado $deputado, User $user, string $nome, ?string $dataNascimento): Lideranca
     {
         $municipio = Municipio::query()->first();
         $cargo = CargoLideranca::query()->first();
@@ -45,7 +46,6 @@ class AniversarioControllerTest extends TestCase
             'nome' => $nome,
             'telefone' => '11999990000',
             'data_nascimento' => $dataNascimento,
-            'alinhamento' => $alinhamento,
         ]);
     }
 
@@ -113,7 +113,7 @@ class AniversarioControllerTest extends TestCase
                 '*' => [
                     'id', 'nome', 'telefone', 'data_nascimento',
                     'proxima_data_aniversario', 'dias_ate_aniversario',
-                    'idade_completar', 'alinhamento', 'municipio', 'classificacao', 'funcao',
+                    'idade_completar', 'municipio', 'classificacao', 'funcao',
                 ],
             ],
             'links',
@@ -216,25 +216,33 @@ class AniversarioControllerTest extends TestCase
 
     public function test_filtro_periodo_este_ano_inclui_quem_ainda_vai_fazer_aniversario_neste_ano_civil(): void
     {
+        // O filtro periodo=este_ano usa CURDATE() no banco (data real), então os
+        // deslocamentos a partir de hoje NÃO podem cruzar a virada de ano — senão
+        // o teste quebra perto de 31/12 (bug de calendário observado). As datas
+        // abaixo são "grampeadas" (clamp) dentro do ano civil atual.
         $deputado = $this->criarDeputado('Deputado Filtro Periodo Este Ano');
         $user = User::factory()->create(['deputado_id' => $deputado->id, 'ativo' => true]);
 
-        $hoje = now();
+        $hoje = Carbon::today();
+        $anoAtual = $hoje->year;
 
-        // Próximo aniversário ainda este ano (daqui a 20 dias, sem cruzar 31/12).
+        // Próximo aniversário ainda este ano: 10 dias à frente, sem passar de 31/12.
+        $alvoAinda = $hoje->copy()->addDays(10)->min(Carbon::create($anoAtual, 12, 31));
         $liderancaAindaEsteAno = $this->criarLideranca(
             $deputado,
             $user,
             'Lideranca Ainda Este Ano',
-            $hoje->copy()->subYears(30)->addDays(20)->format('Y-m-d')
+            $alvoAinda->copy()->subYears(30)->format('Y-m-d')
         );
 
-        // Já fez aniversário este ano — o próximo cai no ano que vem.
+        // Já fez aniversário este ano (o próximo cai no ano que vem): 10 dias
+        // atrás, sem cair no ano anterior (clamp em 01/01).
+        $alvoJaFez = $hoje->copy()->subDays(10)->max(Carbon::create($anoAtual, 1, 1));
         $liderancaJaFezEsteAno = $this->criarLideranca(
             $deputado,
             $user,
             'Lideranca Ja Fez Este Ano',
-            $hoje->copy()->subYears(30)->subDays(20)->format('Y-m-d')
+            $alvoJaFez->copy()->subYears(30)->format('Y-m-d')
         );
 
         $this->actingAs($user, 'sanctum');

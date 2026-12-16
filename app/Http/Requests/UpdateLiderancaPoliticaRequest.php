@@ -22,7 +22,6 @@ class UpdateLiderancaPoliticaRequest extends FormRequest
 
             // Apenas campos editáveis para políticos:
             'telefone' => 'nullable|string|max:20',
-            'alinhamento' => 'required|in:aliado,oposicao',
             'observacao' => 'nullable|string',
         ];
     }

@@ -86,7 +86,6 @@ class InsightContextBuilderTest extends TestCase
         User $user,
         Municipio $municipio,
         string $nome,
-        string $alinhamento,
         string $resultado,
         int $votos,
         int $sequencialCandidato,
@@ -101,7 +100,6 @@ class InsightContextBuilderTest extends TestCase
             'funcao_id' => $cargo->id,
             'nome' => $nome,
             'telefone' => '11999990000',
-            'alinhamento' => $alinhamento,
         ]);
 
         $tituloEleitoral = fake()->unique()->numerify('##########');
@@ -134,46 +132,49 @@ class InsightContextBuilderTest extends TestCase
         return $lideranca;
     }
 
-    public function test_composicao_do_potencial_e_deterministica_e_respeita_o_filtro_do_capital_aliado(): void
+    public function test_composicao_do_potencial_e_deterministica_e_conta_todas_as_liderancas_eleitas(): void
     {
+        // Sem alinhamento, o capital mobilizável soma TODAS as lideranças
+        // políticas ELEITAS (antes só as "aliadas"). O recorte que permanece é
+        // is_politico + eleito.
         $deputado = $this->criarDeputado();
         $user = $this->criarUsuario($deputado);
         $municipio = $this->inserirMunicipioComBaseDoDeputado($deputado, votosDeputado: 1000);
 
-        // Aliado eleito, maior votação -> deve aparecer primeiro (votos desc).
+        // Eleito com maior votação -> primeiro (votos desc).
         $liderancaMaisVotada = $this->criarLiderancaPolitica(
-            $deputado, $user, $municipio, 'Vereador Aliado Top', 'aliado', 'eleito', 700, self::ID_MUNICIPIO + 1
+            $deputado, $user, $municipio, 'Vereador Top', 'eleito', 700, self::ID_MUNICIPIO + 1
         );
 
-        // Dois aliados eleitos empatados em votos -> desempate por id asc
+        // Dois eleitos empatados em votos -> desempate por id asc
         // (o primeiro criado tem id menor).
         $empateA = $this->criarLiderancaPolitica(
-            $deputado, $user, $municipio, 'Vereador Aliado Empate A', 'aliado', 'eleito', 300, self::ID_MUNICIPIO + 2
+            $deputado, $user, $municipio, 'Vereador Empate A', 'eleito', 300, self::ID_MUNICIPIO + 2
         );
         $empateB = $this->criarLiderancaPolitica(
-            $deputado, $user, $municipio, 'Vereador Aliado Empate B', 'aliado', 'eleito', 300, self::ID_MUNICIPIO + 3
+            $deputado, $user, $municipio, 'Vereador Empate B', 'eleito', 300, self::ID_MUNICIPIO + 3
         );
 
-        // Não deve entrar na composição: aliado mas NÃO eleito.
+        // Não deve entrar na composição: político mas NÃO eleito.
         $this->criarLiderancaPolitica(
-            $deputado, $user, $municipio, 'Vereador Aliado Nao Eleito', 'aliado', 'nao_eleito', 900, self::ID_MUNICIPIO + 4
+            $deputado, $user, $municipio, 'Vereador Nao Eleito', 'nao_eleito', 900, self::ID_MUNICIPIO + 4
         );
 
-        // Não deve entrar: eleito mas de oposição.
-        $this->criarLiderancaPolitica(
-            $deputado, $user, $municipio, 'Vereador Oposicao', 'oposicao', 'eleito', 900, self::ID_MUNICIPIO + 5
+        // Antes do fim do alinhamento isto NÃO contava (era "oposição"); agora,
+        // como político eleito, PASSA a contar e lidera a composição (900 votos).
+        $liderancaExOposicao = $this->criarLiderancaPolitica(
+            $deputado, $user, $municipio, 'Vereador Ex Oposicao', 'eleito', 900, self::ID_MUNICIPIO + 5
         );
 
-        // Não deve entrar: aliado mas sem registro político (is_politico = false).
+        // Não deve entrar: sem registro político (is_politico = false).
         Lideranca::create([
             'deputado_id' => $deputado->id,
             'user_id' => $user->id,
             'id_municipio' => $municipio->id_municipio,
             'classificacao_id' => CargoLideranca::query()->first()->classificacao_id,
             'funcao_id' => CargoLideranca::query()->first()->id,
-            'nome' => 'Liderança Comunitária Aliada',
+            'nome' => 'Liderança Comunitária',
             'telefone' => '11999990001',
-            'alinhamento' => 'aliado',
         ]);
 
         $builder = $this->app->make(InsightContextBuilder::class);
@@ -189,21 +190,28 @@ class InsightContextBuilderTest extends TestCase
 
         $esperado = [
             [
-                'nome' => 'Vereador Aliado Top',
+                'nome' => 'Vereador Ex Oposicao',
+                'cargo' => $liderancaExOposicao->funcao->nome ?? 'Sem cargo',
+                'votos' => 900,
+                'contribuicao_min' => (int) round($coefMin * 900),
+                'contribuicao_max' => (int) round($coefMax * 900),
+            ],
+            [
+                'nome' => 'Vereador Top',
                 'cargo' => $liderancaMaisVotada->funcao->nome ?? 'Sem cargo',
                 'votos' => 700,
                 'contribuicao_min' => (int) round($coefMin * 700),
                 'contribuicao_max' => (int) round($coefMax * 700),
             ],
             [
-                'nome' => 'Vereador Aliado Empate A',
+                'nome' => 'Vereador Empate A',
                 'cargo' => $empateA->funcao->nome ?? 'Sem cargo',
                 'votos' => 300,
                 'contribuicao_min' => (int) round($coefMin * 300),
                 'contribuicao_max' => (int) round($coefMax * 300),
             ],
             [
-                'nome' => 'Vereador Aliado Empate B',
+                'nome' => 'Vereador Empate B',
                 'cargo' => $empateB->funcao->nome ?? 'Sem cargo',
                 'votos' => 300,
                 'contribuicao_min' => (int) round($coefMin * 300),
@@ -226,8 +234,8 @@ class InsightContextBuilderTest extends TestCase
         $user = $this->criarUsuario($deputado);
         $municipio = $this->inserirMunicipioComBaseDoDeputado($deputado, votosDeputado: 1000);
 
-        $this->criarLiderancaPolitica(
-            $deputado, $user, $municipio, 'Vereador Nome Real', 'aliado', 'eleito', 500, self::ID_MUNICIPIO + 1
+        $lideranca = $this->criarLiderancaPolitica(
+            $deputado, $user, $municipio, 'Vereador Nome Real', 'eleito', 500, self::ID_MUNICIPIO + 1
         );
 
         $builder = $this->app->make(InsightContextBuilder::class);
@@ -237,6 +245,7 @@ class InsightContextBuilderTest extends TestCase
 
         $this->assertCount(1, $composicao);
         $this->assertStringNotContainsString('Nome Real', $composicao[0]['nome']);
-        $this->assertStringContainsString('aliado', $composicao[0]['nome']);
+        // Pseudonimizado: o nome real é trocado pelo cargo da liderança.
+        $this->assertSame($lideranca->funcao->nome, $composicao[0]['nome']);
     }
 }

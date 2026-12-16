@@ -92,7 +92,7 @@ class EstrategiaMapaEstrategicoTest extends TestCase
         ]);
     }
 
-    private function inserirLideranca(Deputado $deputado, User $user, int $idMunicipio, string $alinhamento): void
+    private function inserirLideranca(Deputado $deputado, User $user, int $idMunicipio): void
     {
         $classificacao = ClassificacaoLideranca::where('slug', 'pessoal')->firstOrFail();
         $funcao = CargoLideranca::where('classificacao_id', $classificacao->id)
@@ -106,7 +106,6 @@ class EstrategiaMapaEstrategicoTest extends TestCase
             'classificacao_id' => $classificacao->id,
             'funcao_id' => $funcao->id,
             'nome' => 'Liderança Teste '.uniqid(),
-            'alinhamento' => $alinhamento,
             'created_at' => now(),
             'updated_at' => now(),
         ]);
@@ -179,17 +178,17 @@ class EstrategiaMapaEstrategicoTest extends TestCase
     // Limiares de classificação (status_estrategico)
     // ------------------------------------------------------------------
 
-    public function test_status_forte_quando_penetracao_alta_e_alinhamento_favoravel(): void
+    public function test_status_forte_quando_penetracao_alta(): void
     {
         $deputado = $this->criarDeputado('Deputado Forte');
         $user = $this->criarUsuarioGabinete($deputado);
         $idMunicipio = 9830001;
 
         $this->inserirMunicipio($idMunicipio);
-        $this->inserirVotacao($deputado, $idMunicipio, 2022, 150); // 15% de penetração
+        $this->inserirVotacao($deputado, $idMunicipio, 2022, 150); // 15% de penetração (satura a sub-nota)
         $this->inserirEleitores($idMunicipio, 2022, 1000);
-        $this->inserirLideranca($deputado, $user, $idMunicipio, 'aliado');
-        $this->inserirLideranca($deputado, $user, $idMunicipio, 'aliado');
+        $this->inserirLideranca($deputado, $user, $idMunicipio);
+        $this->inserirLideranca($deputado, $user, $idMunicipio);
 
         $this->actingAs($user, 'sanctum');
 
@@ -203,7 +202,8 @@ class EstrategiaMapaEstrategicoTest extends TestCase
         // concordar com o mapa — mesma fonte de verdade.
         $overview = $this->getJson("/api/me/estrategia/municipios/{$idMunicipio}/overview")->assertOk()->json();
         $this->assertSame('forte', $overview['status_estrategico']);
-        $this->assertSame('Favorável', $overview['alinhamento_politico']);
+        // Sem alinhamento, o eixo não entra no contrato do overview.
+        $this->assertArrayNotHasKey('alinhamento_politico', $overview);
     }
 
     public function test_status_crescimento_quando_tendencia_positiva_sem_forca_consolidada(): void
@@ -216,8 +216,8 @@ class EstrategiaMapaEstrategicoTest extends TestCase
         $this->inserirVotacao($deputado, $idMunicipio, 2018, 100);
         $this->inserirVotacao($deputado, $idMunicipio, 2022, 150); // crescimento de 50%
         $this->inserirEleitores($idMunicipio, 2022, 3000); // 5% de penetração (abaixo dos 10% de "forte")
-        $this->inserirLideranca($deputado, $user, $idMunicipio, 'aliado');
-        $this->inserirLideranca($deputado, $user, $idMunicipio, 'oposicao'); // alinhamento Neutro
+        $this->inserirLideranca($deputado, $user, $idMunicipio);
+        $this->inserirLideranca($deputado, $user, $idMunicipio);
 
         $this->actingAs($user, 'sanctum');
 
@@ -227,7 +227,7 @@ class EstrategiaMapaEstrategicoTest extends TestCase
         $this->assertSame('crescimento', $item['status_estrategico']);
     }
 
-    public function test_status_atencao_quando_alinhamento_desfavoravel_sem_sinal_critico(): void
+    public function test_status_atencao_quando_penetracao_media_eh_o_unico_eixo(): void
     {
         $deputado = $this->criarDeputado('Deputado Atencao');
         $user = $this->criarUsuarioGabinete($deputado);
@@ -236,9 +236,9 @@ class EstrategiaMapaEstrategicoTest extends TestCase
         $this->inserirMunicipio($idMunicipio);
         $this->inserirVotacao($deputado, $idMunicipio, 2022, 150); // única eleição = Indefinido, sem crescimento
         $this->inserirEleitores($idMunicipio, 2022, 3000); // 5% de penetração (nem alta, nem abaixo do corte de 2%)
-        $this->inserirLideranca($deputado, $user, $idMunicipio, 'aliado');
-        $this->inserirLideranca($deputado, $user, $idMunicipio, 'oposicao');
-        $this->inserirLideranca($deputado, $user, $idMunicipio, 'oposicao'); // Desfavorável
+        $this->inserirLideranca($deputado, $user, $idMunicipio);
+        $this->inserirLideranca($deputado, $user, $idMunicipio);
+        $this->inserirLideranca($deputado, $user, $idMunicipio);
 
         $this->actingAs($user, 'sanctum');
 
@@ -248,7 +248,7 @@ class EstrategiaMapaEstrategicoTest extends TestCase
         $this->assertSame('atencao', $item['status_estrategico']);
     }
 
-    public function test_status_critico_quando_penetracao_baixa_e_alinhamento_desfavoravel(): void
+    public function test_status_critico_quando_penetracao_baixa(): void
     {
         $deputado = $this->criarDeputado('Deputado Critico Penetracao');
         $user = $this->criarUsuarioGabinete($deputado);
@@ -257,8 +257,8 @@ class EstrategiaMapaEstrategicoTest extends TestCase
         $this->inserirMunicipio($idMunicipio);
         $this->inserirVotacao($deputado, $idMunicipio, 2022, 10); // 1% de penetração, abaixo do corte de 2%
         $this->inserirEleitores($idMunicipio, 2022, 1000);
-        $this->inserirLideranca($deputado, $user, $idMunicipio, 'oposicao');
-        $this->inserirLideranca($deputado, $user, $idMunicipio, 'oposicao');
+        $this->inserirLideranca($deputado, $user, $idMunicipio);
+        $this->inserirLideranca($deputado, $user, $idMunicipio);
 
         $this->actingAs($user, 'sanctum');
 
@@ -278,8 +278,8 @@ class EstrategiaMapaEstrategicoTest extends TestCase
         $this->inserirVotacao($deputado, $idMunicipio, 2018, 1000);
         $this->inserirVotacao($deputado, $idMunicipio, 2022, 700); // queda de 30% (> 15% de threshold)
         $this->inserirEleitores($idMunicipio, 2022, 2000);
-        $this->inserirLideranca($deputado, $user, $idMunicipio, 'aliado');
-        $this->inserirLideranca($deputado, $user, $idMunicipio, 'oposicao'); // Neutro — não é o alinhamento que decide aqui
+        $this->inserirLideranca($deputado, $user, $idMunicipio);
+        $this->inserirLideranca($deputado, $user, $idMunicipio);
 
         $this->actingAs($user, 'sanctum');
 
@@ -349,8 +349,8 @@ class EstrategiaMapaEstrategicoTest extends TestCase
         // Só o deputado A tem dados e selecionou o município na estratégia.
         $this->inserirVotacao($deputadoA, $idMunicipio, 2022, 150);
         $this->inserirEleitores($idMunicipio, 2022, 1000);
-        $this->inserirLideranca($deputadoA, $userA, $idMunicipio, 'aliado');
-        $this->inserirLideranca($deputadoA, $userA, $idMunicipio, 'aliado');
+        $this->inserirLideranca($deputadoA, $userA, $idMunicipio);
+        $this->inserirLideranca($deputadoA, $userA, $idMunicipio);
 
         DB::table('user_municipios')->insert([
             'user_id' => $userA->id,
@@ -389,9 +389,9 @@ class EstrategiaMapaEstrategicoTest extends TestCase
 
         $this->inserirVotacao($deputadoA, $idMunicipio, 2022, 150);
         $this->inserirEleitores($idMunicipio, 2022, 1000);
-        $this->inserirLideranca($deputadoA, $userA, $idMunicipio, 'aliado');
-        $this->inserirLideranca($deputadoA, $userA, $idMunicipio, 'aliado');
-        $this->inserirLideranca($deputadoA, $userA, $idMunicipio, 'aliado');
+        $this->inserirLideranca($deputadoA, $userA, $idMunicipio);
+        $this->inserirLideranca($deputadoA, $userA, $idMunicipio);
+        $this->inserirLideranca($deputadoA, $userA, $idMunicipio);
 
         $this->actingAs($userA, 'sanctum');
         $resumoA = $this->getJson("/api/me/estrategia/municipios/{$idMunicipio}/resumo-mapa")->assertOk()->json();
@@ -456,14 +456,12 @@ class EstrategiaMapaEstrategicoTest extends TestCase
         $idMunicipio = 9830020;
 
         $this->inserirMunicipio($idMunicipio);
-        $this->inserirVotacao($deputado, $idMunicipio, 2022, 30); // 3% de penetração (sub-nota baixa)
-        $this->inserirEleitores($idMunicipio, 2022, 1000);
-        // Sem lideranças ainda: único eixo é a penetração baixa -> critico.
+        // Sem votação, sem ações e sem lideranças: nenhum eixo -> sem_informacoes.
 
         $this->actingAs($user, 'sanctum');
 
         $mapaAntes = $this->getJson('/api/me/estrategia/municipios/mapa')->assertOk()->json();
-        $this->assertSame('critico', $this->itemDoMapa($mapaAntes, $idMunicipio)['status_estrategico']);
+        $this->assertSame('sem_informacoes', $this->itemDoMapa($mapaAntes, $idMunicipio)['status_estrategico']);
 
         $classificacao = ClassificacaoLideranca::where('slug', 'pessoal')->firstOrFail();
         $funcao = CargoLideranca::where('classificacao_id', $classificacao->id)->where('slug', 'apoiador')->firstOrFail();
@@ -476,16 +474,15 @@ class EstrategiaMapaEstrategicoTest extends TestCase
             'classificacao_id' => $classificacao->id,
             'funcao_id' => $funcao->id,
             'nome' => 'Liderança Nova',
-            'alinhamento' => 'aliado',
         ])->assertCreated();
 
         $mapaDepois = $this->getJson('/api/me/estrategia/municipios/mapa')->assertOk()->json();
 
         // Se a invalidação não tivesse acontecido, o mapa continuaria
-        // mostrando o valor cacheado antigo (critico) em vez de refletir a
-        // nova liderança aliada, que soma o eixo de alinhamento favorável e
-        // eleva o score para a faixa de crescimento.
-        $this->assertSame('crescimento', $this->itemDoMapa($mapaDepois, $idMunicipio)['status_estrategico']);
+        // mostrando o valor cacheado antigo (sem_informacoes). Com a liderança
+        // cadastrada o guardrail deixa de disparar e o município passa a ser
+        // classificado (sem eixo computável, o fallback conservador é atencao).
+        $this->assertSame('atencao', $this->itemDoMapa($mapaDepois, $idMunicipio)['status_estrategico']);
     }
 
     public function test_mapa_responde_estrutura_esperada_por_item(): void
@@ -518,7 +515,7 @@ class EstrategiaMapaEstrategicoTest extends TestCase
         $this->inserirMunicipio($idMunicipio);
         $this->inserirVotacao($deputado, $idMunicipio, 2022, 150);
         $this->inserirEleitores($idMunicipio, 2022, 1000);
-        $this->inserirLideranca($deputado, $user, $idMunicipio, 'aliado');
+        $this->inserirLideranca($deputado, $user, $idMunicipio);
 
         $this->actingAs($user, 'sanctum');
 
@@ -544,9 +541,9 @@ class EstrategiaMapaEstrategicoTest extends TestCase
         $this->inserirVotacao($deputado, $idMunicipio, 2018, 100);
         $this->inserirVotacao($deputado, $idMunicipio, 2022, 150);
         $this->inserirEleitores($idMunicipio, 2022, 1000);
-        $this->inserirLideranca($deputado, $user, $idMunicipio, 'aliado');
-        $this->inserirLideranca($deputado, $user, $idMunicipio, 'aliado');
-        $this->inserirLideranca($deputado, $user, $idMunicipio, 'aliado');
+        $this->inserirLideranca($deputado, $user, $idMunicipio);
+        $this->inserirLideranca($deputado, $user, $idMunicipio);
+        $this->inserirLideranca($deputado, $user, $idMunicipio);
         $this->inserirAcao($deputado, $user, $idMunicipio, 'concluida');
         $this->inserirAcao($deputado, $user, $idMunicipio, 'concluida');
         $this->inserirAcao($deputado, $user, $idMunicipio, 'em_execucao');
@@ -563,8 +560,9 @@ class EstrategiaMapaEstrategicoTest extends TestCase
         $eixos = $this->eixosDosFatores($overview['fatores']);
         $this->assertContains('penetracao', $eixos);
         $this->assertContains('tendencia', $eixos);
-        $this->assertContains('alinhamento', $eixos);
         $this->assertContains('presenca', $eixos);
+        // O eixo de alinhamento foi removido do sistema.
+        $this->assertNotContains('alinhamento', $eixos);
     }
 
     public function test_confianca_reduzida_e_dados_faltantes_quando_faltam_liderancas_e_acoes(): void
@@ -602,7 +600,7 @@ class EstrategiaMapaEstrategicoTest extends TestCase
         $this->inserirVotacao($deputado, $idMunicipio, 2018, 250);
         $this->inserirVotacao($deputado, $idMunicipio, 2022, 200); // queda de 20% (>15%)
         $this->inserirEleitores($idMunicipio, 2022, 4000); // 5% de penetração (média)
-        $this->inserirLideranca($deputado, $user, $idMunicipio, 'aliado');
+        $this->inserirLideranca($deputado, $user, $idMunicipio);
 
         $this->actingAs($user, 'sanctum');
 
@@ -730,12 +728,12 @@ class EstrategiaMapaEstrategicoTest extends TestCase
 
         $this->inserirVotacao($deputado, $mBoth, 2022, 150);
         $this->inserirEleitores($mBoth, 2022, 1000);
-        $this->inserirLideranca($deputado, $user, $mBoth, 'aliado');
+        $this->inserirLideranca($deputado, $user, $mBoth);
 
         $this->inserirVotacao($deputado, $mHist, 2022, 150);
         $this->inserirEleitores($mHist, 2022, 1000);
 
-        $this->inserirLideranca($deputado, $user, $mLid, 'aliado');
+        $this->inserirLideranca($deputado, $user, $mLid);
 
         $this->inserirAcao($deputado, $user, $mAcoes, 'concluida');
 

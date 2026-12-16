@@ -118,15 +118,14 @@ class EstrategiaMunicipioController extends Controller
                 ->where('ano', $anoMaisRecenteGlobal)
                 ->value('total_eleitores') ?? 0;
 
-            // Os dois eixos do Status Estratégico (potencial/crescimento
-            // eleitoral e alinhamento político) vêm do mesmo Service usado
-            // pelo mapa estratégico e pelo resumo do mapa — nunca calcule
-            // essa fórmula inline de novo aqui.
+            // Os eixos do Status Estratégico (potencial/crescimento eleitoral,
+            // competitividade, presença) vêm do mesmo Service usado pelo mapa
+            // estratégico e pelo resumo do mapa — nunca calcule essa fórmula
+            // inline de novo aqui.
             $classificacao = $this->classificacaoService->calcularParaMunicipio($user->deputado, (int) $id);
 
             $potencialEleitoral = $classificacao['potencial_eleitoral'];
             $crescimentoPercentual = $classificacao['crescimento_percentual'];
-            $alinhamentoPolitico = $classificacao['alinhamento_politico'];
 
             $statusConcluida = DB::table('status_acao')->where('slug', 'concluida')->value('id');
 
@@ -155,7 +154,6 @@ class EstrategiaMunicipioController extends Controller
                 'ano_eleitores' => $anoMaisRecenteGlobal,
                 'potencial_eleitoral' => $potencialEleitoral,
                 'crescimento_percentual' => $crescimentoPercentual,
-                'alinhamento_politico' => $alinhamentoPolitico,
                 // Aditivo — não existia antes do módulo de mapa estratégico,
                 // mas é derivado dos mesmos eixos já retornados acima, então
                 // expô-lo aqui evita o frontend recalcular por conta própria.
@@ -169,8 +167,6 @@ class EstrategiaMunicipioController extends Controller
                 'sugestao' => $classificacao['sugestao'],
                 'liderancas' => [
                     'total' => $classificacao['liderancas_total'],
-                    'aliados' => $classificacao['liderancas_aliados'],
-                    'oposicao' => $classificacao['liderancas_oposicao'],
                 ],
                 'acoes_concluidas' => $acoesConcluidas,
             ];
@@ -315,8 +311,8 @@ class EstrategiaMunicipioController extends Controller
         $liderancas = Lideranca::where('deputado_id', $user->deputado_id)
             ->with(['funcao:id,nome', 'classificacao:id,slug'])
             ->where('id_municipio', $id)
-            ->select(['id', 'nome', 'funcao_id', 'classificacao_id', 'alinhamento'])
-            ->orderBy('alinhamento', 'ASC')
+            ->select(['id', 'nome', 'funcao_id', 'classificacao_id'])
+            ->orderBy('id', 'ASC')
             ->get();
 
         $dadosPoliticos = DB::table('liderancas_politicas as lp')
@@ -347,7 +343,6 @@ class EstrategiaMunicipioController extends Controller
                 'id' => $l->id,
                 'nome' => $l->nome,
                 'cargo' => $l->funcao->nome ?? 'Sem cargo',
-                'alinhamento' => $l->alinhamento,
                 'is_politico' => $politico !== null,
                 'eleito' => $politico?->resultado === 'eleito',
                 'votos' => $politico ? (int) $politico->votos : null,
@@ -356,14 +351,14 @@ class EstrategiaMunicipioController extends Controller
             ];
         });
 
-        $politicosAliados = $lista->filter(fn ($l) => $l['is_politico'] && $l['alinhamento'] === 'aliado');
-        $prefeitos = $politicosAliados->filter(fn ($l) => $l['cargo_slug'] === 'prefeito');
+        $politicos = $lista->filter(fn ($l) => $l['is_politico']);
+        $prefeitos = $politicos->filter(fn ($l) => $l['cargo_slug'] === 'prefeito');
 
         if ($prefeitos->isNotEmpty()) {
             $votoPrevisao = $prefeitos->sum('votos');
             $votoPrevisaoLabel = 'Baseado no voto do Prefeito';
-        } elseif ($politicosAliados->isNotEmpty()) {
-            $votoPrevisao = $politicosAliados->sum('votos');
+        } elseif ($politicos->isNotEmpty()) {
+            $votoPrevisao = $politicos->sum('votos');
             $votoPrevisaoLabel = 'Somatória dos votos de Vereadores';
         } else {
             $votoPrevisao = 0;

@@ -58,7 +58,6 @@ class AgendaAniversarioControllerTest extends TestCase
             'nome' => $nome,
             'telefone' => '11999990000',
             'data_nascimento' => $dataNascimento,
-            'alinhamento' => 'aliado',
         ]);
     }
 

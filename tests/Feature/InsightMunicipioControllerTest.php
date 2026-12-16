@@ -57,7 +57,6 @@ class InsightMunicipioControllerTest extends TestCase
             'funcao_id' => $cargo->id,
             'nome' => 'Lideranca '.uniqid(),
             'telefone' => '11999990000',
-            'alinhamento' => 'aliado',
         ]);
     }
 

@@ -20,7 +20,6 @@ class LiderancaResource extends JsonResource
             'telefone' => $this->telefone,
             'instagram' => $this->instagram,
             'data_nascimento' => $this->data_nascimento,
-            'alinhamento' => $this->alinhamento,
             'observacao' => $this->observacao,
 
             'municipio' => $this->whenLoaded('municipio', function () {

@@ -107,13 +107,12 @@ class EstrategiaLiderancaController extends Controller
         $user = $request->user();
         $idMunicipio = $request->id_municipio;
 
-        // Converte para string (segurança extra)
-        $aliados = array_map('strval', $request->aliados ?? []);
-        $oposicao = array_map('strval', $request->oposicao ?? []);
+        // Sem alinhamento, toda liderança é parceiro: o request traz uma LISTA
+        // ÚNICA de candidatos (sequenciais), sem recorte de lado. Converte para
+        // string (segurança extra).
+        $selecionados = array_map('strval', $request->liderancas ?? []);
 
-        $todosSelecionados = array_merge($aliados, $oposicao);
-
-        if (empty($aliados) && empty($oposicao)) {
+        if (empty($selecionados)) {
             return response()->json([
                 'error' => 'Selecione pelo menos um candidato.',
             ], 422);
@@ -131,13 +130,13 @@ class EstrategiaLiderancaController extends Controller
         }
 
         try {
-            return $this->processarCadastro($user, $idMunicipio, $aliados, $oposicao, $todosSelecionados, $request);
+            return $this->processarCadastro($user, $idMunicipio, $selecionados, $request);
         } finally {
             $lock->release();
         }
     }
 
-    private function processarCadastro($user, $idMunicipio, array $aliados, array $oposicao, array $todosSelecionados, Request $request)
+    private function processarCadastro($user, $idMunicipio, array $selecionados, Request $request)
     {
         DB::beginTransaction();
 
@@ -146,13 +145,13 @@ class EstrategiaLiderancaController extends Controller
                 ->where('id_municipio', $idMunicipio)
                 ->where('ano', self::ANO_ELEICAO)
                 ->whereIn('cargo', ['prefeito', 'vereador'])
-                ->whereIn('sequencial_candidato', $todosSelecionados)
+                ->whereIn('sequencial_candidato', $selecionados)
                 ->distinct()
                 ->pluck('sequencial_candidato')
                 ->toArray();
 
-            if (count($idsValidos) !== count($todosSelecionados)) {
-                $idsInvalidos = array_diff($todosSelecionados, $idsValidos);
+            if (count($idsValidos) !== count($selecionados)) {
+                $idsInvalidos = array_diff($selecionados, $idsValidos);
 
                 return response()->json([
                     'error' => 'IDs inválidos encontrados.',
@@ -165,7 +164,7 @@ class EstrategiaLiderancaController extends Controller
                 ->where('v.id_municipio', $idMunicipio)
                 ->where('v.ano', self::ANO_ELEICAO)
                 ->whereIn('v.cargo', ['prefeito', 'vereador'])
-                ->whereIn('v.sequencial_candidato', $todosSelecionados)
+                ->whereIn('v.sequencial_candidato', $selecionados)
                 ->select([
                     'v.sequencial_candidato',
                     'v.titulo_eleitoral_candidato',
@@ -221,7 +220,6 @@ class EstrategiaLiderancaController extends Controller
             $liderancasParaInserir = [];
 
             foreach ($candidatos as $candidato) {
-                $alinhamento = in_array($candidato->sequencial_candidato, $aliados) ? 'aliado' : 'oposicao';
                 $funcaoId = $cargosMap[$candidato->cargo] ?? null;
 
                 if (! $funcaoId) {
@@ -239,7 +237,6 @@ class EstrategiaLiderancaController extends Controller
                     'nome' => StringHelper::formatarNome($candidato->nome_urna),
                     'telefone' => null,
                     'data_nascimento' => $candidato->data_nascimento,
-                    'alinhamento' => $alinhamento,
                     'observacao' => null,
                     'created_at' => now(),
                     'updated_at' => now(),
@@ -281,8 +278,6 @@ class EstrategiaLiderancaController extends Controller
             return response()->json([
                 'message' => 'Lideranças políticas cadastradas com sucesso.',
                 'total_cadastrados' => count($liderancasParaInserir),
-                'aliados' => count(array_filter($liderancasParaInserir, fn ($l) => $l['alinhamento'] === 'aliado')),
-                'oposicao' => count(array_filter($liderancasParaInserir, fn ($l) => $l['alinhamento'] === 'oposicao')),
             ], 201);
 
         } catch (QueryException $e) {

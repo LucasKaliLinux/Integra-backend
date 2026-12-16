@@ -78,8 +78,7 @@ class EstrategiaLiderancaControllerTest extends TestCase
         $this->actingAs($userA, 'sanctum');
         $responseA = $this->postJson('/api/me/estrategia/lideranca/', [
             'id_municipio' => $candidato->id_municipio,
-            'aliados' => [$candidato->sequencial_candidato],
-            'oposicao' => [],
+            'liderancas' => [$candidato->sequencial_candidato],
         ]);
 
         $responseA->assertCreated();
@@ -87,8 +86,7 @@ class EstrategiaLiderancaControllerTest extends TestCase
         $this->actingAs($userB, 'sanctum');
         $responseB = $this->postJson('/api/me/estrategia/lideranca/', [
             'id_municipio' => $candidato->id_municipio,
-            'aliados' => [$candidato->sequencial_candidato],
-            'oposicao' => [],
+            'liderancas' => [$candidato->sequencial_candidato],
         ]);
 
         // Antes da correção, essa segunda chamada falhava com 422 por causa
@@ -115,15 +113,13 @@ class EstrategiaLiderancaControllerTest extends TestCase
 
         $primeira = $this->postJson('/api/me/estrategia/lideranca/', [
             'id_municipio' => $candidato->id_municipio,
-            'aliados' => [$candidato->sequencial_candidato],
-            'oposicao' => [],
+            'liderancas' => [$candidato->sequencial_candidato],
         ]);
         $primeira->assertCreated();
 
         $segunda = $this->postJson('/api/me/estrategia/lideranca/', [
             'id_municipio' => $candidato->id_municipio,
-            'aliados' => [$candidato->sequencial_candidato],
-            'oposicao' => [],
+            'liderancas' => [$candidato->sequencial_candidato],
         ]);
 
         $segunda->assertStatus(422);
@@ -158,8 +154,7 @@ class EstrategiaLiderancaControllerTest extends TestCase
 
         $response = $this->postJson('/api/me/estrategia/lideranca/', [
             'id_municipio' => $candidato->id_municipio,
-            'aliados' => [$candidato->sequencial_candidato],
-            'oposicao' => [],
+            'liderancas' => [$candidato->sequencial_candidato],
         ]);
 
         $response->assertStatus(500);
@@ -183,8 +178,7 @@ class EstrategiaLiderancaControllerTest extends TestCase
 
         $response = $this->postJson('/api/me/estrategia/lideranca/', [
             'id_municipio' => $candidato->id_municipio,
-            'aliados' => [$candidato->sequencial_candidato],
-            'oposicao' => [],
+            'liderancas' => [$candidato->sequencial_candidato],
         ]);
 
         $response->assertStatus(403);

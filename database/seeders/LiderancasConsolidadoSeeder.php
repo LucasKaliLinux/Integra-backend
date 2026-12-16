@@ -109,7 +109,6 @@ class LiderancasConsolidadoSeeder extends Seeder
                         'telefone' => $linha['telefone'],
                         'instagram' => $instagram,
                         'data_nascimento' => $linha['data_nascimento'],
-                        'alinhamento' => 'aliado',
                         'observacao' => $observacao,
                         'created_at' => $agora,
                         'updated_at' => $agora,

@@ -95,7 +95,6 @@ class ResumoHojeControllerTest extends TestCase
             'nome' => 'Fulano '.uniqid(),
             'telefone' => '11999990000',
             'data_nascimento' => $dataNascimento,
-            'alinhamento' => 'aliado',
         ]);
     }
 

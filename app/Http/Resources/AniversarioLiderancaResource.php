@@ -26,7 +26,6 @@ class AniversarioLiderancaResource extends JsonResource
             'proxima_data_aniversario' => $proximoAniversario->format('Y-m-d'),
             'dias_ate_aniversario' => (int) $this->dias_ate_aniversario,
             'idade_completar' => $proximoAniversario->diffInYears($dataNascimento, true),
-            'alinhamento' => $this->alinhamento,
 
             'municipio' => $this->whenLoaded('municipio', function () {
                 return [

@@ -51,18 +51,7 @@ class InsightContextBuilder
         $lista = $this->estruturaLiderancas($deputado->id, $municipioId);
 
         $totalLid = $lista->count();
-        $aliados = $lista->where('alinhamento', 'aliado')->count();
-        $oposicao = $lista->where('alinhamento', 'oposicao')->count();
         $temPolitica = $lista->contains(fn ($l) => $l['is_politico']);
-
-        $alinhamentoPolitico = 'Neutro';
-        if ($totalLid > 0) {
-            if ($aliados > $oposicao) {
-                $alinhamentoPolitico = 'Favorável';
-            } elseif ($oposicao > $aliados) {
-                $alinhamentoPolitico = 'Desfavorável';
-            }
-        }
 
         // ---------------------------------------------------------------
         // Ações — agregadas por acao.ano (nunca created_at)
@@ -90,9 +79,13 @@ class InsightContextBuilder
 
         // ---------------------------------------------------------------
         // Potencial de votos (faixa determinística)
+        //
+        // Sem alinhamento, toda liderança é parceiro: o capital mobilizável
+        // passa a somar TODAS as lideranças políticas ELEITAS (antes só as
+        // "aliadas"). Os demais critérios (is_politico/eleito/votos) seguem.
         // ---------------------------------------------------------------
         $capitalAliado = (int) $lista
-            ->filter(fn ($l) => $l['is_politico'] && $l['alinhamento'] === 'aliado' && $l['eleito'])
+            ->filter(fn ($l) => $l['is_politico'] && $l['eleito'])
             ->sum(fn ($l) => $l['votos'] ?? 0);
 
         $baseConsolidada = $serie->isNotEmpty() ? (int) $serie->last()['votos'] : 0;
@@ -113,7 +106,6 @@ class InsightContextBuilder
             temPolitica: $temPolitica,
             numAcoes: $acoesAgg['total'],
             temVotos: $baseConsolidada > 0,
-            oposicao: $oposicao,
             detalheValoresZerados: $acoesAgg['tem_valor_zero'],
             eleicoesSemCandidatura: $eleicoesSemCandidatura,
         );
@@ -141,11 +133,8 @@ class InsightContextBuilder
                 'serie' => $serie->all(),
             ],
             'estrutura_politica' => [
-                'alinhamento_politico' => $alinhamentoPolitico,
                 'liderancas' => [
                     'total' => $totalLid,
-                    'aliados' => $aliados,
-                    'oposicao' => $oposicao,
                 ],
                 'liderancas_detalhe' => $this->liderancasDetalhe($lista),
             ],
@@ -275,7 +264,7 @@ class InsightContextBuilder
         $liderancas = Lideranca::where('deputado_id', $deputadoId)
             ->with(['funcao:id,nome', 'classificacao:id,slug'])
             ->where('id_municipio', $municipioId)
-            ->select(['id', 'nome', 'funcao_id', 'classificacao_id', 'alinhamento'])
+            ->select(['id', 'nome', 'funcao_id', 'classificacao_id'])
             ->orderBy('id') // ordem estável (determinismo do hash)
             ->get();
 
@@ -311,7 +300,6 @@ class InsightContextBuilder
                 'id' => $l->id,
                 'nome' => $l->nome,
                 'cargo' => $l->funcao->nome ?? 'Sem cargo',
-                'alinhamento' => $l->alinhamento,
                 'is_politico' => $politico !== null,
                 'eleito' => $politico?->resultado === 'eleito',
                 'votos' => $politico ? (int) $politico->votos : null,
@@ -335,7 +323,6 @@ class InsightContextBuilder
                 return [
                     'cargo' => $l['cargo'],
                     'nome' => $this->nomeParaDossie($l, $pseudonimizar),
-                    'alinhamento' => $l['alinhamento'],
                     'eleito' => $l['eleito'],
                     'votos' => $l['votos'],
                     'partido' => $l['partido'],
@@ -346,10 +333,10 @@ class InsightContextBuilder
     }
 
     /**
-     * Decomposição do capital aliado mobilizável: contribuição individual de
-     * cada liderança aliada eleita e política (mesmo filtro do capitalAliado)
-     * para a faixa do potencial. Permite que a IA componha cenários somando ou
-     * removendo componentes já calculados, sem fazer aritmética própria.
+     * Decomposição do capital mobilizável: contribuição individual de cada
+     * liderança política eleita (mesmo filtro do capitalAliado) para a faixa do
+     * potencial. Permite que a IA componha cenários somando ou removendo
+     * componentes já calculados, sem fazer aritmética própria.
      *
      * Ordenação determinística (votos desc, desempate por id asc): o hash de
      * cache preserva a ordem de listas, então a ordem precisa ser estável.
@@ -359,7 +346,7 @@ class InsightContextBuilder
         $pseudonimizar = (bool) config('services.openai.pseudonimizar', false);
 
         return $lista
-            ->filter(fn ($l) => $l['is_politico'] && $l['alinhamento'] === 'aliado' && $l['eleito'])
+            ->filter(fn ($l) => $l['is_politico'] && $l['eleito'])
             ->sort(fn ($a, $b) => [$b['votos'] ?? 0, $a['id']] <=> [$a['votos'] ?? 0, $b['id']])
             ->map(function ($l) use ($pseudonimizar, $coefMin, $coefMax) {
                 $votos = (int) ($l['votos'] ?? 0);
@@ -386,10 +373,7 @@ class InsightContextBuilder
             return $l['nome'];
         }
 
-        $rotuloAlinhamento = $l['alinhamento'] === 'oposicao' ? 'de oposição' : 'aliado';
-        $cargo = $l['cargo'] !== 'Sem cargo' ? $l['cargo'] : 'Liderança';
-
-        return trim("{$cargo} {$rotuloAlinhamento}");
+        return $l['cargo'] !== 'Sem cargo' ? $l['cargo'] : 'Liderança';
     }
 
     /**
@@ -477,7 +461,6 @@ class InsightContextBuilder
         bool $temPolitica,
         int $numAcoes,
         bool $temVotos,
-        int $oposicao,
         bool $detalheValoresZerados,
         $eleicoesSemCandidatura,
     ): array {
@@ -496,9 +479,6 @@ class InsightContextBuilder
         }
         if ($detalheValoresZerados) {
             $lacunas[] = 'há ação com valor R$ 0';
-        }
-        if ($oposicao === 0) {
-            $lacunas[] = 'nenhuma liderança de oposição mapeada';
         }
         if ($eleicoesSemCandidatura->isNotEmpty()) {
             $lacunas[] = 'deputado não concorreu em '.$eleicoesSemCandidatura->implode(', ');

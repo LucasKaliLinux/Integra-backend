@@ -13,13 +13,13 @@ use Illuminate\Support\Facades\DB;
 /**
  * Fonte única de verdade para o "Status Estratégico" categórico de um
  * município para o deputado autenticado (enum `status_estrategico`) e para os
- * eixos que o compõem (penetração/tendência eleitoral, alinhamento político
- * local, competitividade entre deputados e presença do gabinete).
+ * eixos que o compõem (penetração/tendência eleitoral, competitividade entre
+ * deputados e presença do gabinete).
  *
  * Os cálculos aqui reproduzem — sem reinventar uma terceira fórmula — os já
  * usados em EstrategiaController (penetração eleitoral no ano-base) e
- * EstrategiaMunicipioController (potencial/crescimento eleitoral e alinhamento
- * político). O vocabulário de confiabilidade e o tratamento de anos sem
+ * EstrategiaMunicipioController (potencial/crescimento eleitoral). O
+ * vocabulário de confiabilidade e o tratamento de anos sem
  * candidatura seguem o padrão determinístico de InsightContextBuilder.
  *
  * A classificação é DETERMINÍSTICA (cálculo direto do banco) — não há nenhuma
@@ -71,8 +71,6 @@ class ClassificacaoEstrategicaService
     public const PESO_PENETRACAO = 0.30;
 
     public const PESO_TENDENCIA = 0.25;
-
-    public const PESO_ALINHAMENTO = 0.20;
 
     public const PESO_COMPETITIVIDADE = 0.15;
 
@@ -147,9 +145,7 @@ class ClassificacaoEstrategicaService
         $subLiderancas = Lideranca::query()
             ->select(
                 'id_municipio',
-                DB::raw('COUNT(*) as total'),
-                DB::raw("SUM(CASE WHEN alinhamento = 'aliado' THEN 1 ELSE 0 END) as aliados"),
-                DB::raw("SUM(CASE WHEN alinhamento = 'oposicao' THEN 1 ELSE 0 END) as oposicao")
+                DB::raw('COUNT(*) as total')
             )
             ->where('deputado_id', $deputado->id)
             ->groupBy('id_municipio');
@@ -182,8 +178,6 @@ class ClassificacaoEstrategicaService
                 DB::raw('vp.votos as votos_primeiro_ano'),
                 DB::raw('vu.votos as votos_ultimo_ano'),
                 DB::raw('IFNULL(la.total, 0) as liderancas_total'),
-                DB::raw('IFNULL(la.aliados, 0) as liderancas_aliados'),
-                DB::raw('IFNULL(la.oposicao, 0) as liderancas_oposicao'),
                 DB::raw('IFNULL(ac.acoes_total, 0) as acoes_total'),
                 DB::raw('IFNULL(ac.acoes_concluidas, 0) as acoes_concluidas'),
                 DB::raw('IFNULL(ac.investimento_direcionado, 0) as investimento_direcionado'),
@@ -316,9 +310,7 @@ class ClassificacaoEstrategicaService
         $liderancas = Lideranca::where('deputado_id', $deputado->id)
             ->where('id_municipio', $idMunicipio)
             ->select(
-                DB::raw('COUNT(*) as total'),
-                DB::raw("SUM(CASE WHEN alinhamento = 'aliado' THEN 1 ELSE 0 END) as aliados"),
-                DB::raw("SUM(CASE WHEN alinhamento = 'oposicao' THEN 1 ELSE 0 END) as oposicao")
+                DB::raw('COUNT(*) as total')
             )
             ->first();
 
@@ -353,8 +345,6 @@ class ClassificacaoEstrategicaService
             votosUltimoAno: $evolucaoVotos->last()?->total_votos !== null ? (float) $evolucaoVotos->last()->total_votos : null,
             percentualVotos: $percentualVotos,
             liderancasTotal: (int) ($liderancas->total ?? 0),
-            liderancasAliados: (int) ($liderancas->aliados ?? 0),
-            liderancasOposicao: (int) ($liderancas->oposicao ?? 0),
             temPolitica: $temPolitica,
             acoesTotal: $acoesTotal,
             acoesConcluidas: $acoesConcluidas,
@@ -427,26 +417,6 @@ class ClassificacaoEstrategicaService
     private function inList(array $ids): string
     {
         return empty($ids) ? '0' : implode(',', array_map('intval', $ids));
-    }
-
-    /**
-     * Classifica o alinhamento político local a partir da contagem de
-     * lideranças aliadas vs. oposição — idêntico ao que
-     * EstrategiaMunicipioController::overview() calculava inline.
-     */
-    private function classificarAlinhamento(int $total, int $aliados, int $oposicao): string
-    {
-        if ($total > 0) {
-            if ($aliados > $oposicao) {
-                return 'Favorável';
-            }
-
-            if ($oposicao > $aliados) {
-                return 'Desfavorável';
-            }
-        }
-
-        return 'Neutro';
     }
 
     /**
@@ -529,19 +499,6 @@ class ClassificacaoEstrategicaService
         return 0.0;
     }
 
-    private function subnotaAlinhamento(int $liderancasTotal, string $alinhamento): ?float
-    {
-        if ($liderancasTotal === 0) {
-            return null;
-        }
-
-        return match ($alinhamento) {
-            'Favorável' => 1.0,
-            'Desfavorável' => 0.0,
-            default => 0.5,
-        };
-    }
-
     private function subnotaCompetitividade(?int $nDeputados, ?float $votos, ?float $totalVotos, ?int $rank): ?float
     {
         // Sem competição real (só o deputado no município) ou sem votos no
@@ -585,8 +542,6 @@ class ClassificacaoEstrategicaService
     private function montarEixos(
         ?float $percentualVotos,
         ?float $crescimentoPercentual,
-        int $liderancasTotal,
-        string $alinhamentoPolitico,
         ?int $nDeputados,
         ?float $votosAnoBase,
         ?float $totalVotosDeputados,
@@ -605,12 +560,6 @@ class ClassificacaoEstrategicaService
                 'valor' => $crescimentoPercentual,
                 'peso' => self::PESO_TENDENCIA,
                 'sinal' => $this->subnotaTendencia($crescimentoPercentual),
-            ],
-            [
-                'eixo' => 'alinhamento',
-                'valor' => $liderancasTotal > 0 ? $alinhamentoPolitico : null,
-                'peso' => self::PESO_ALINHAMENTO,
-                'sinal' => $this->subnotaAlinhamento($liderancasTotal, $alinhamentoPolitico),
             ],
             [
                 'eixo' => 'competitividade',
@@ -805,8 +754,6 @@ class ClassificacaoEstrategicaService
                 ? round(((float) $row->votos_ano_base / (float) $row->total_eleitores_ano_base) * 100, 2)
                 : null,
             liderancasTotal: (int) $row->liderancas_total,
-            liderancasAliados: (int) $row->liderancas_aliados,
-            liderancasOposicao: (int) $row->liderancas_oposicao,
             temPolitica: (bool) $row->tem_lideranca_politica,
             acoesTotal: (int) $row->acoes_total,
             acoesConcluidas: (int) $row->acoes_concluidas,
@@ -826,10 +773,13 @@ class ClassificacaoEstrategicaService
      * array de contrato ADITIVO compartilhado por lote e município único.
      *
      * Campos históricos (não podem sumir/renomear): percentual_votos,
-     * crescimento_percentual, potencial_eleitoral, alinhamento_politico,
-     * liderancas_total, liderancas_aliados, liderancas_oposicao, na_estrategia,
-     * status_estrategico. Campos novos (Fase 2): confianca, fatores,
-     * dados_faltantes, sugestao.
+     * crescimento_percentual, potencial_eleitoral, liderancas_total,
+     * na_estrategia, status_estrategico. Campos novos (Fase 2): confianca,
+     * fatores, dados_faltantes, sugestao.
+     *
+     * NOTA (Fase A da remoção de alinhamento): os campos alinhamento_politico,
+     * liderancas_aliados e liderancas_oposicao foram REMOVIDOS do contrato —
+     * sem alinhamento, toda liderança é parceiro e o eixo deixou de existir.
      *
      * @return array<string, mixed>
      */
@@ -839,8 +789,6 @@ class ClassificacaoEstrategicaService
         ?float $votosUltimoAno,
         ?float $percentualVotos,
         int $liderancasTotal,
-        int $liderancasAliados,
-        int $liderancasOposicao,
         bool $temPolitica,
         int $acoesTotal,
         int $acoesConcluidas,
@@ -857,13 +805,9 @@ class ClassificacaoEstrategicaService
             $votosUltimoAno,
         );
 
-        $alinhamentoPolitico = $this->classificarAlinhamento($liderancasTotal, $liderancasAliados, $liderancasOposicao);
-
         $eixos = $this->montarEixos(
             percentualVotos: $percentualVotos,
             crescimentoPercentual: $crescimentoPercentual,
-            liderancasTotal: $liderancasTotal,
-            alinhamentoPolitico: $alinhamentoPolitico,
             nDeputados: $nDeputados,
             votosAnoBase: $votosAnoBase,
             totalVotosDeputados: $totalVotosDeputados,
@@ -897,10 +841,7 @@ class ClassificacaoEstrategicaService
             'percentual_votos' => $percentualVotos,
             'crescimento_percentual' => $crescimentoPercentual,
             'potencial_eleitoral' => $potencialEleitoral,
-            'alinhamento_politico' => $alinhamentoPolitico,
             'liderancas_total' => $liderancasTotal,
-            'liderancas_aliados' => $liderancasAliados,
-            'liderancas_oposicao' => $liderancasOposicao,
             'na_estrategia' => $naEstrategia,
             'status_estrategico' => $statusEstrategico,
             // Campos novos (aditivos) — não vazam para o mapa (Resource fixo).

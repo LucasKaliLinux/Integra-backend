@@ -86,7 +86,7 @@ class LiderancaController extends Controller
 
         if ($isPrefeitoOuVereador) {
             // ⬇️ ATUALIZADO: Incluído 'instagram'
-            $lideranca->update($request->only(['telefone', 'instagram', 'alinhamento', 'observacao']));
+            $lideranca->update($request->only(['telefone', 'instagram', 'observacao']));
         } else {
             // Bloqueia tentativa de virar prefeito/vereador
             $novoCargo = CargoLideranca::find($request->funcao_id);

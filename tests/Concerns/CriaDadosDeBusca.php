@@ -73,7 +73,6 @@ trait CriaDadosDeBusca
             'funcao_id' => $cargo->id,
             'nome' => 'Liderança de teste',
             'telefone' => '71999990000',
-            'alinhamento' => 'aliado',
         ], $atributos));
     }
 

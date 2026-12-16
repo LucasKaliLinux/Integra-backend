@@ -67,7 +67,6 @@ class FeedAtividadeTest extends TestCase
             'classificacao_id' => $cargo->classificacao_id,
             'funcao_id' => $cargo->id,
             'nome' => 'Liderança do feed',
-            'alinhamento' => 'aliado',
         ], $override);
     }
 

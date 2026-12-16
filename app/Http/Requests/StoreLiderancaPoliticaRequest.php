@@ -15,10 +15,10 @@ class StoreLiderancaPoliticaRequest extends FormRequest
     {
         return [
             'id_municipio' => 'required|integer|exists:municipios,id_municipio',
-            'aliados' => 'nullable|array',
-            'aliados.*' => 'integer',
-            'oposicao' => 'nullable|array',
-            'oposicao.*' => 'integer',
+            // Sem alinhamento, toda liderança é parceiro: lista ÚNICA de
+            // sequenciais de candidatos, sem recorte de lado (aliado/oposição).
+            'liderancas' => 'required|array|min:1',
+            'liderancas.*' => 'integer',
         ];
     }
 
@@ -27,10 +27,10 @@ class StoreLiderancaPoliticaRequest extends FormRequest
         return [
             'id_municipio.required' => 'O município é obrigatório.',
             'id_municipio.exists' => 'Município inválido.',
-            'aliados.array' => 'O campo aliados deve ser um array.',
-            'oposicao.array' => 'O campo oposição deve ser um array.',
-            'aliados.*.numeric' => 'ID de candidato aliado inválido.',
-            'oposicao.*.numeric' => 'ID de candidato oposição inválido.',
+            'liderancas.required' => 'Selecione pelo menos um candidato.',
+            'liderancas.array' => 'O campo lideranças deve ser um array.',
+            'liderancas.min' => 'Selecione pelo menos um candidato.',
+            'liderancas.*.integer' => 'ID de candidato inválido.',
         ];
     }
 }

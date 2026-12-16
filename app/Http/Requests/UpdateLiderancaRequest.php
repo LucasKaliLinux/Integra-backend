@@ -21,7 +21,6 @@ class UpdateLiderancaRequest extends FormRequest
             'telefone' => 'nullable|string|max:20',
             'instagram' => 'nullable|string|max:50|regex:/^@?[a-zA-Z0-9._]+$/', // ⬅️ NOVO
             'data_nascimento' => 'nullable|date|after:1900-01-01|before:tomorrow',
-            'alinhamento' => 'required|in:aliado,oposicao',
             'observacao' => 'nullable|string',
         ];
     }
@@ -49,9 +48,6 @@ class UpdateLiderancaRequest extends FormRequest
             'data_nascimento.date' => 'Data de nascimento inválida.',
             'data_nascimento.after' => 'Data de nascimento não pode ser anterior a 1900.',
             'data_nascimento.before' => 'Data de nascimento não pode ser no futuro.',
-
-            'alinhamento.required' => 'O alinhamento é obrigatório.',
-            'alinhamento.in' => 'Alinhamento inválido. Escolha entre: Aliado ou Oposição.',
         ];
     }
 

@@ -167,7 +167,6 @@ class AuthController extends Controller
                         ->on('v.ano', '=', 'lp.ano');
                 })
                 ->join('cargos_lideranca as cl', 'cl.id', '=', 'liderancas.funcao_id')
-                ->where('liderancas.alinhamento', 'aliado')
                 ->select([
                     'liderancas.id_municipio',
                     'cl.slug as cargo_slug',

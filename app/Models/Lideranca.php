@@ -19,7 +19,6 @@ class Lideranca extends Model
         'telefone',
         'instagram',
         'data_nascimento',
-        'alinhamento',
         'observacao',
     ];
 
@@ -58,10 +57,6 @@ class Lideranca extends Model
         return $query
             // Filtro por município
             ->when($filters['municipio'] ?? null, fn ($q, $v) => $q->where('id_municipio', $v)
-            )
-
-            // Filtro por alinhamento (aliado/oposicao)
-            ->when($filters['alinhamento'] ?? null, fn ($q, $v) => $q->where('alinhamento', $v)
             )
 
             // Filtro por cargo (função)

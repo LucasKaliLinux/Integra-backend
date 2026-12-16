@@ -227,7 +227,6 @@ class CampanhaMaterialControllerTest extends TestCase
             'classificacao_id' => $cargo->classificacao_id,
             'funcao_id' => $cargo->id,
             'nome' => 'Lideranca Alheia Campanha',
-            'alinhamento' => 'aliado',
         ]);
 
         $this->actingAs($user, 'sanctum');

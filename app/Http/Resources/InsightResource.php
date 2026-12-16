@@ -57,7 +57,6 @@ class InsightResource extends JsonResource
             ],
             'contexto' => [
                 'situacao_atual' => [
-                    'alinhamento_politico' => data_get($dossie, 'estrutura_politica.alinhamento_politico'),
                     'potencial_eleitoral' => data_get($dossie, 'eleitoral.potencial_eleitoral'),
                     'investimento_direcionado' => (float) data_get($dossie, 'acoes.investimento_direcionado', 0),
                     'acoes_total' => (int) data_get($dossie, 'acoes.total', 0),
