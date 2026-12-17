@@ -9,6 +9,7 @@ class ReuniaoLideranca extends Model
     protected $fillable = [
         'deputado_id',
         'lideranca_id',
+        'compromisso_id',
         'data',
         'tipo',
         'resultado',
@@ -33,6 +34,11 @@ class ReuniaoLideranca extends Model
     public function lideranca()
     {
         return $this->belongsTo(Lideranca::class);
+    }
+
+    public function compromisso()
+    {
+        return $this->belongsTo(Compromisso::class);
     }
 
     /*

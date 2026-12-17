@@ -23,12 +23,21 @@ class Compromisso extends Model
         'status',
         'id_municipio',
         'local',
-        'responsavel_user_id',
+        'responsavel_user_id', // ⚠️ DEPRECATED: usar `participantes` para responsabilidade
         'responsavel_nome',
         'participantes',
         'observacao',
     ];
 
+    /**
+     * ⚠️ DEPRECATION NOTICE
+     *
+     * `responsavel_user_id` foi substituído por `participantes` (array de nomes livres).
+     * O campo `responsavel_user_id` é mantido por backward compatibility; novos
+     * compromissos devem usar `participantes` para registrar responsabilidade.
+     * Dados antigos não serão migrados. Função `responsavel()` abaixo segue consultando
+     * este campo legado.
+     */
     protected $casts = [
         'data' => 'date',
         'participantes' => 'array',
