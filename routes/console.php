@@ -36,3 +36,7 @@ Schedule::call(fn () => Artisan::call('radar:coletar'))
 // Feed de atividade da equipe: expurga diariamente registros com +90 dias.
 Schedule::call(fn () => Artisan::call('feed:expurgar'))
     ->name('feed-expurgar')->dailyAt('04:00');
+
+// Radar de Notícias: deleta diariamente notícias com +30 dias (created_at).
+Schedule::call(fn () => Artisan::call('noticias:limpar'))
+    ->name('noticias-limpar')->dailyAt('04:30');
