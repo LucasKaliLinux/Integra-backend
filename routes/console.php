@@ -37,6 +37,10 @@ Schedule::call(fn () => Artisan::call('radar:coletar'))
 Schedule::call(fn () => Artisan::call('feed:expurgar'))
     ->name('feed-expurgar')->dailyAt('04:00');
 
+// Ranking de lideranças: recalcula e cacheia a pontuação diariamente (após feed:expurgar).
+Schedule::call(fn () => Artisan::call('liderancas:atualizar-pontuacao'))
+    ->name('liderancas-atualizar-pontuacao')->dailyAt('04:15');
+
 // Radar de Notícias: deleta diariamente notícias com +30 dias (created_at).
 Schedule::call(fn () => Artisan::call('noticias:limpar'))
     ->name('noticias-limpar')->dailyAt('04:30');

@@ -30,6 +30,7 @@ use App\Http\Controllers\Onboarding\TermoVigenteController;
 use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\RadarController;
 use App\Http\Controllers\ResumoHojeController;
+use App\Http\Controllers\ReuniaoLiderancaController;
 use App\Http\Controllers\SearchController;
 use App\Http\Controllers\SuperAdmin\AtividadeController;
 use App\Http\Controllers\SuperAdmin\CargoController;
@@ -254,6 +255,10 @@ Route::middleware(['auth:sanctum', 'active'])->group(function () {
         Route::middleware('plano')->group(function () {
             Route::apiResource('acoes', AcaoController::class);
             Route::apiResource('liderancas', LiderancaController::class);
+
+            // Histórico de reuniões com lideranças (Item 3 — validação).
+            Route::apiResource('reunioes-liderancas', ReuniaoLiderancaController::class)
+                ->only(['index', 'store', 'destroy']);
 
             // Agenda do gabinete (calendário / compromissos).
             Route::apiResource('compromissos', CompromissoController::class)
