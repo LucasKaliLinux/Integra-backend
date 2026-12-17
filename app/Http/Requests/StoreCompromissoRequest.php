@@ -25,8 +25,18 @@ class StoreCompromissoRequest extends FormRequest
             'local' => 'nullable|string|max:255',
             'responsavel_user_id' => 'nullable|integer',
             'responsavel_nome' => 'nullable|string|max:255',
+
+            // Participantes: array de objetos com id (liderança FK), nome e tipo
             'participantes' => 'nullable|array|max:50',
-            'participantes.*' => 'string|max:255',
+            'participantes.*.id' => [
+                'nullable',
+                Rule::exists('liderancas', 'id')->where(
+                    fn ($query) => $query->where('deputado_id', $this->user()->deputado_id)
+                ),
+            ],
+            'participantes.*.nome' => 'required|string|max:255',
+            'participantes.*.tipo' => 'required|in:lideranca,pessoa_desconhecida',
+
             'observacao' => 'nullable|string|max:5000',
 
             // Ações vinculadas (base do briefing). Anti-IDOR: só aceita ações
@@ -52,6 +62,13 @@ class StoreCompromissoRequest extends FormRequest
             'hora_inicio.date_format' => 'Hora de início inválida (use HH:MM).',
             'status.in' => 'Status inválido.',
             'id_municipio.exists' => 'Município inválido.',
+            'participantes.array' => 'Participantes deve ser uma lista.',
+            'participantes.max' => 'Máximo de 50 participantes.',
+            'participantes.*.id.exists' => 'Liderança inválida ou de outro gabinete.',
+            'participantes.*.nome.required' => 'Nome do participante é obrigatório.',
+            'participantes.*.nome.max' => 'Nome do participante não pode ter mais de 255 caracteres.',
+            'participantes.*.tipo.required' => 'Tipo do participante é obrigatório.',
+            'participantes.*.tipo.in' => 'Tipo deve ser "lideranca" ou "pessoa_desconhecida".',
             'acoes.array' => 'As ações devem ser uma lista.',
             'acoes.*.integer' => 'Ação inválida.',
             'acoes.*.exists' => 'Ação inválida ou de outro gabinete.',

@@ -135,4 +135,25 @@ class LiderancaController extends Controller
 
         return response()->json(['message' => 'Deletado com sucesso']);
     }
+
+    /**
+     * Autocomplete: lideranças de um município para o campo de participantes
+     * do compromisso (agenda).
+     *
+     * Query: /me/liderancas/por-municipio?id_municipio=X
+     */
+    public function porMunicipio(Request $request)
+    {
+        $municipio = $request->query('id_municipio');
+
+        if (! $municipio) {
+            return response()->json(['data' => []], 400);
+        }
+
+        $liderancas = Lideranca::where('id_municipio', $municipio)
+            ->where('deputado_id', $request->user()->deputado_id)
+            ->get(['id', 'nome', 'funcao_id', 'classificacao_id']);
+
+        return response()->json(['data' => $liderancas]);
+    }
 }

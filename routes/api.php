@@ -254,6 +254,9 @@ Route::middleware(['auth:sanctum', 'active'])->group(function () {
 
         Route::middleware('plano')->group(function () {
             Route::apiResource('acoes', AcaoController::class);
+
+            // Lideranças com autocomplete por município (para participantes de compromissos)
+            Route::get('/liderancas/por-municipio', [LiderancaController::class, 'porMunicipio']);
             Route::apiResource('liderancas', LiderancaController::class);
 
             // Histórico de reuniões com lideranças (Item 3 — validação).
