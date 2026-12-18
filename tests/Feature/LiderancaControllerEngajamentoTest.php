@@ -34,23 +34,16 @@ class LiderancaControllerEngajamentoTest extends TestCase
     }
 
     /**
-     * Testa que GET /api/me/liderancas (paginado) retorna engajamento.
+     * Testa que GET /api/me/liderancas (paginado) retorna engajamento
+     * calculado on-demand pelo RankingLideranacaService (não da coluna crua).
      */
     public function test_liderancas_paginado_retorna_engajamento()
     {
         $lideranca = $this->criarLideranca($this->deputado);
 
-        // Atualizar com scores persistidos
-        $lideranca->update([
-            'pontuacao' => 7.5,
-            'nivel_atividade' => 2,
-            'subnotas_json' => [
-                'recencia' => 6.5,
-                'frequencia' => 7.0,
-                'sucesso' => 9.0,
-                'acoes' => 7.0,
-            ],
-        ]);
+        // Uma reunião hoje: recência 10, frequência 2, sucesso 10, ações 0.
+        // pontuacao = 10*0.40 + 2*0.25 + 10*0.10 + 0*0.25 = 5.5 ; nível 1.
+        $this->criarReuniao($lideranca, now());
 
         $response = $this->getJson('/api/me/liderancas');
 
@@ -69,15 +62,39 @@ class LiderancaControllerEngajamentoTest extends TestCase
                             'sucesso',
                             'acoes',
                         ],
+                        'trending',
                     ],
                 ],
             ],
         ]);
 
         $data = $response->json('data.0');
-        $this->assertEquals(7.5, $data['engajamento']['pontuacao']);
-        $this->assertEquals(2, $data['engajamento']['nivel_atividade']);
-        $this->assertEquals(6.5, $data['engajamento']['subnotas']['recencia']);
+        $this->assertEquals(5.5, $data['engajamento']['pontuacao']);
+        $this->assertEquals(1, $data['engajamento']['nivel_atividade']);
+        $this->assertEquals(10.0, $data['engajamento']['subnotas']['recencia']);
+        $this->assertEquals(10.0, $data['engajamento']['subnotas']['sucesso']);
+        $this->assertIsBool($data['engajamento']['trending']);
+    }
+
+    /**
+     * Testa que `trending` é true para o top-5 (coluna persistida) e
+     * false para quem está fora.
+     */
+    public function test_trending_reflete_top5_da_coluna_persistida()
+    {
+        $top = $this->criarLideranca($this->deputado);
+        $top->update(['pontuacao' => 8.0]);
+
+        $fora = $this->criarLideranca($this->deputado);
+        $fora->update(['pontuacao' => 0]);
+
+        $response = $this->getJson('/api/me/liderancas');
+        $response->assertStatus(200);
+
+        $porId = collect($response->json('data'))->keyBy('id');
+
+        $this->assertTrue($porId[$top->id]['engajamento']['trending']);
+        $this->assertFalse($porId[$fora->id]['engajamento']['trending']);
     }
 
     /**
@@ -121,23 +138,23 @@ class LiderancaControllerEngajamentoTest extends TestCase
     }
 
     /**
-     * Testa que engajamento é null quando não foi calculado.
+     * Testa que engajamento vem zerado (calculado) quando a liderança não tem
+     * nenhuma atividade. Com o enriquecimento via service, o valor é 0.0/0 real,
+     * não mais `null` (a coluna crua deixou de alimentar o payload).
      */
-    public function test_engajamento_null_quando_nao_calculado()
+    public function test_engajamento_zerado_quando_sem_atividade()
     {
-        $lideranca = $this->criarLideranca($this->deputado);
-        // Sem atualizar com scores
+        $this->criarLideranca($this->deputado);
+        // Sem reuniões nem ações.
 
         $response = $this->getJson('/api/me/liderancas');
 
         $response->assertStatus(200);
         $data = $response->json('data.0');
 
-        // engajamento pode estar presente com valores null ou pode estar ausente
-        if (isset($data['engajamento'])) {
-            $this->assertNull($data['engajamento']['pontuacao']);
-            $this->assertNull($data['engajamento']['nivel_atividade']);
-        }
+        $this->assertSame(0.0, $data['engajamento']['pontuacao']);
+        $this->assertSame(0, $data['engajamento']['nivel_atividade']);
+        $this->assertFalse($data['engajamento']['trending']);
     }
 
     /**
@@ -182,6 +199,21 @@ class LiderancaControllerEngajamentoTest extends TestCase
             'funcao_id' => $cargo->id,
             'nome' => 'Test Leader '.uniqid(),
             'alinhamento' => 'aliado',
+        ]);
+    }
+
+    /**
+     * Helper: insere uma reunião de liderança com resultado 'sucesso'.
+     */
+    private function criarReuniao(Lideranca $lideranca, \DateTimeInterface $data): void
+    {
+        \Illuminate\Support\Facades\DB::table('reuniao_liderancas')->insert([
+            'deputado_id' => $lideranca->deputado_id,
+            'lideranca_id' => $lideranca->id,
+            'data' => $data->format('Y-m-d'),
+            'resultado' => 'sucesso',
+            'created_at' => now(),
+            'updated_at' => now(),
         ]);
     }
 }

@@ -56,6 +56,16 @@ class CacheHelper
     }
 
     /**
+     * Invalida o cache de scores de engajamento das lideranças de um deputado.
+     * Chamado quando uma reunião é criada/deletada (CompromissoObserver) ou
+     * quando o vínculo acao_lideranca muda (AcaoController@store/update).
+     */
+    public static function invalidarScoresLideranca(int $deputadoId): void
+    {
+        Cache::forget("lideranca_scores_{$deputadoId}");
+    }
+
+    /**
      * Invalida o cache do mapa estratégico (lote, por deputado) — chave
      * diferente das demais porque é agregada por deputado, não por usuário
      * (EstrategiaController::mapa() é a mesma resposta para todo usuário do

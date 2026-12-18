@@ -9,11 +9,12 @@ use App\Http\Resources\LiderancaResource;
 use App\Models\CargoLideranca;
 use App\Models\Lideranca;
 use App\Services\FeedService;
+use App\Services\RankingLideranacaService;
 use Illuminate\Http\Request;
 
 class LiderancaController extends Controller
 {
-    public function index(Request $request)
+    public function index(Request $request, RankingLideranacaService $rankingService)
     {
         $query = Lideranca::where('deputado_id', $request->user()->deputado_id)
             ->with([
@@ -31,17 +32,39 @@ class LiderancaController extends Controller
         $perPage = min($request->input('per_page', 12), 16);
         $paginated = $query->paginate($perPage)->withQueryString();
 
-        // Enriquecer APENAS o ramo paginado com engajamento (pontuação + subnotas)
-        $paginated->getCollection()->transform(function ($lideranca) {
+        $deputado = $request->user()->deputado;
+
+        // Scores recalculados on-demand (cacheados pelo service; o command diário
+        // é apenas rede de segurança). Chaveados por lideranca_id.
+        $scores = $rankingService->calcularScores($deputado)->keyBy('lideranca_id');
+
+        // Top-5 "trending" a partir da coluna persistida pelo command diário.
+        $topIds = Lideranca::where('deputado_id', $deputado->id)
+            ->where('pontuacao', '>', 0)
+            ->orderByDesc('pontuacao')
+            ->limit(5)
+            ->pluck('id')
+            ->all();
+
+        // Enriquecer APENAS o ramo paginado com engajamento (pontuação + subnotas + trending)
+        $paginated->getCollection()->transform(function ($lideranca) use ($scores, $topIds) {
+            $score = $scores->get($lideranca->id);
+
             $lideranca->engajamento = [
-                'pontuacao' => $lideranca->pontuacao,
-                'nivel_atividade' => $lideranca->nivel_atividade,
-                'subnotas' => $lideranca->subnotas_json ?? [
+                'pontuacao' => $score['pontuacao'] ?? null,
+                'nivel_atividade' => $score['nivel_atividade'] ?? null,
+                'subnotas' => $score ? [
+                    'recencia' => $score['pontos_recencia'],
+                    'frequencia' => $score['pontos_frequencia'],
+                    'sucesso' => $score['pontos_sucesso'],
+                    'acoes' => $score['pontos_acoes'],
+                ] : [
                     'recencia' => null,
                     'frequencia' => null,
                     'sucesso' => null,
                     'acoes' => null,
                 ],
+                'trending' => in_array($lideranca->id, $topIds, true),
             ];
 
             return $lideranca;

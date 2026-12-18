@@ -2,6 +2,7 @@
 
 namespace App\Observers;
 
+use App\Helpers\CacheHelper;
 use App\Models\Compromisso;
 use App\Models\ReuniaoLideranca;
 
@@ -18,6 +19,15 @@ class CompromissoObserver
     }
 
     /**
+     * Ao criar um compromisso já 'concluido' (ex.: registro retroativo de uma
+     * reunião que já aconteceu), gera as ReuniaoLideranca de imediato.
+     */
+    public function created(Compromisso $compromisso): void
+    {
+        $this->sincronizarReunioesPorStatus($compromisso->status, $compromisso);
+    }
+
+    /**
      * Ao atualizar um compromisso: se o status muda para 'concluido',
      * cria automaticamente ReuniaoLideranca para cada liderança nos participantes.
      * Se muda para 'cancelado', deleta as reuniões vinculadas.
@@ -29,24 +39,36 @@ class CompromissoObserver
             return;
         }
 
-        $novoStatus = $compromisso->status;
+        $this->sincronizarReunioesPorStatus($compromisso->status, $compromisso);
+    }
 
-        if ($novoStatus === 'concluido') {
+    /**
+     * Despacha a criação/remoção de ReuniaoLideranca conforme o status.
+     * Reaproveitado por created() e updated().
+     */
+    private function sincronizarReunioesPorStatus(?string $status, Compromisso $compromisso): void
+    {
+        if ($status === 'concluido') {
             $this->criarReunioesLideranca($compromisso);
-        } elseif ($novoStatus === 'cancelado') {
+        } elseif ($status === 'cancelado') {
             $this->deletarReunioesLideranca($compromisso);
         }
     }
 
     /**
      * Extrai lideranças dos participantes e cria ReuniaoLideranca para cada uma.
+     *
+     * Público para permitir o backfill dos compromissos já concluídos
+     * (ver tinker: Compromisso::where('status','concluido')->...).
      */
-    private function criarReunioesLideranca(Compromisso $compromisso): void
+    public function criarReunioesLideranca(Compromisso $compromisso): void
     {
         $participantes = $compromisso->participantes ?? [];
         if (! is_array($participantes)) {
             return;
         }
+
+        $criou = false;
 
         foreach ($participantes as $p) {
             if ($p['tipo'] === 'lideranca' && ! empty($p['id'])) {
@@ -62,7 +84,13 @@ class CompromissoObserver
                         'resultado' => 'sucesso',
                     ]
                 );
+                $criou = true;
             }
+        }
+
+        // Reunião nova altera recência/frequência/sucesso: invalida o cache de scores.
+        if ($criou) {
+            CacheHelper::invalidarScoresLideranca($compromisso->deputado_id);
         }
     }
 
@@ -71,6 +99,10 @@ class CompromissoObserver
      */
     private function deletarReunioesLideranca(Compromisso $compromisso): void
     {
-        ReuniaoLideranca::where('compromisso_id', $compromisso->id)->delete();
+        $deletadas = ReuniaoLideranca::where('compromisso_id', $compromisso->id)->delete();
+
+        if ($deletadas > 0) {
+            CacheHelper::invalidarScoresLideranca($compromisso->deputado_id);
+        }
     }
 }

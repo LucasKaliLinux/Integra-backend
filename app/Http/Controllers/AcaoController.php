@@ -62,6 +62,8 @@ class AcaoController extends Controller
             // Sync lideranças
             if ($request->has('liderancas')) {
                 $acao->liderancas()->sync($request->liderancas);
+                // Vínculo acao_lideranca mudou: invalida scores de engajamento.
+                CacheHelper::invalidarScoresLideranca($acao->deputado_id);
             }
 
             CacheHelper::invalidarMunicipio($acao->id_municipio, $request->user()->id);
@@ -104,6 +106,8 @@ class AcaoController extends Controller
             // Sync lideranças
             if ($request->has('liderancas')) {
                 $acao->liderancas()->sync($request->liderancas);
+                // Vínculo acao_lideranca mudou: invalida scores de engajamento.
+                CacheHelper::invalidarScoresLideranca($acao->deputado_id);
             }
 
             CacheHelper::invalidarMunicipio($acao->id_municipio, $request->user()->id);

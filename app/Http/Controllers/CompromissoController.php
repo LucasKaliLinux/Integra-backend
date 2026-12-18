@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Http\Requests\StoreCompromissoRequest;
 use App\Http\Requests\UpdateCompromissoRequest;
+use App\Http\Requests\UpdateCompromissoStatusRequest;
 use App\Http\Resources\CompromissoResource;
 use App\Models\Compromisso;
 use App\Services\FeedService;
@@ -101,6 +102,34 @@ class CompromissoController extends Controller
         }
 
         return new CompromissoResource($compromisso->fresh()->load(self::RELACOES));
+    }
+
+    /**
+     * Atualização rápida só do status (toggle no calendário / drawer) sem mexer
+     * em outros campos nem nas ações vinculadas. Grava uma única tabela, logo não
+     * precisa de transação.
+     */
+    public function atualizarStatus(UpdateCompromissoStatusRequest $request, string $id)
+    {
+        $compromisso = Compromisso::where('deputado_id', $request->user()->deputado_id)
+            ->findOrFail($id);
+
+        $this->authorize('update', $compromisso);
+
+        $statusAnterior = $compromisso->status;
+        $novoStatus = $request->validated()['status'];
+
+        // Só grava e registra o feed quando o status realmente muda — evita
+        // ruído no feed da equipe com toggles idempotentes.
+        if ($novoStatus !== $statusAnterior) {
+            $compromisso->update(['status' => $novoStatus]);
+
+            FeedService::registrar('status', 'compromisso', $compromisso->id, (string) $compromisso->titulo, [
+                'status_nome' => $compromisso->status,
+            ]);
+        }
+
+        return new CompromissoResource($compromisso->load(self::RELACOES));
     }
 
     public function destroy(Request $request, string $id)

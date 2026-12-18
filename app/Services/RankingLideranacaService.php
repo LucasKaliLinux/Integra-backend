@@ -80,7 +80,8 @@ class RankingLideranacaService
             return 0.0;
         }
 
-        $diasDesdeReuniao = now()->diffInDays($ultimaReuniaoData);
+        // Carbon 3 retorna diffInDays assinado/float; normaliza para inteiro absoluto.
+        $diasDesdeReuniao = (int) abs(now()->diffInDays($ultimaReuniaoData));
 
         // Decay linear 0-60 dias
         if ($diasDesdeReuniao >= 60) {

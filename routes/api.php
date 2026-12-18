@@ -264,6 +264,8 @@ Route::middleware(['auth:sanctum', 'active'])->group(function () {
                 ->only(['index', 'store', 'destroy']);
 
             // Agenda do gabinete (calendário / compromissos).
+            // Atualização rápida só do status (toggle) — antes do apiResource.
+            Route::patch('/compromissos/{id}/status', [CompromissoController::class, 'atualizarStatus']);
             Route::apiResource('compromissos', CompromissoController::class)
                 ->only(['index', 'store', 'show', 'update', 'destroy']);
         });
