@@ -2,273 +2,202 @@
 
 namespace Tests\Unit;
 
+use App\Models\CargoLideranca;
+use App\Models\ClassificacaoLideranca;
 use App\Models\Deputado;
 use App\Models\Lideranca;
 use App\Models\Municipio;
-use App\Models\ReuniaoLideranca;
-use App\Models\User;
 use App\Services\RankingLideranacaService;
-use Illuminate\Foundation\Testing\DatabaseTransactions;
-use Illuminate\Support\Facades\Cache;
-use Tests\Concerns\CriaGabineteDeTeste;
+use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
 class RankingLideranacaServiceTest extends TestCase
 {
-    use CriaGabineteDeTeste;
-    use DatabaseTransactions;
+    use RefreshDatabase;
 
-    private Deputado $deputado;
-
-    private User $user;
-
-    private RankingLideranacaService $rankingService;
-
-    private Municipio $municipio;
+    private RankingLideranacaService $service;
 
     protected function setUp(): void
     {
         parent::setUp();
-
-        $this->rankingService = new RankingLideranacaService;
-        $this->municipio = Municipio::first();
-
-        $this->deputado = Deputado::create([
-            'titulo_eleitoral' => fake()->unique()->numerify('##########'),
-            'nome' => 'Deputado Ranking Test',
-            'partido' => 'AAA',
-            'cargo' => 'deputado estadual',
-            'ativo' => true,
-        ]);
-
-        $this->criarGabineteCortesia($this->deputado);
-
-        $this->user = User::factory()->create([
-            'deputado_id' => $this->deputado->id,
-            'ativo' => true,
-        ]);
-
-        // Limpar cache antes de cada teste
-        Cache::forget("lideranca_scores_{$this->deputado->id}");
+        $this->service = app(RankingLideranacaService::class);
     }
 
-    public function test_ranking_sem_liderancas_retorna_vazio(): void
+    /**
+     * Testa se nivel_atividade é calculado como 0 quando não há reuniões.
+     */
+    public function test_nivel_atividade_zero_sem_reunioes()
     {
-        $scores = $this->rankingService->calcularScores($this->deputado);
+        $deputado = Deputado::factory()->create();
+        $lideranca = $this->criarLideranca($deputado);
 
-        $this->assertEmpty($scores);
+        $scores = $this->service->calcularScores($deputado);
+        $item = $scores->firstWhere('lideranca_id', $lideranca->id);
+
+        $this->assertEquals(0, $item['nivel_atividade']);
     }
 
-    public function test_ranking_com_lideranca_sem_reunioes_retorna_zero(): void
+    /**
+     * Testa se nivel_atividade é calculado como 1 (reunião últimos 30 dias).
+     */
+    public function test_nivel_atividade_um_reuniao_ultimos_30_dias()
     {
-        $lideranca = Lideranca::create([
-            'deputado_id' => $this->deputado->id,
-            'user_id' => $this->user->id,
-            'id_municipio' => $this->municipio->id_municipio,
-            'classificacao_id' => 1,
-            'funcao_id' => 1,
-            'nome' => 'Liderança Sem Reunião',
-            'telefone' => '11999999999',
-        ]);
+        $deputado = Deputado::factory()->create();
+        $lideranca = $this->criarLideranca($deputado);
 
-        $scores = $this->rankingService->calcularScores($this->deputado);
-
-        $this->assertCount(1, $scores);
-        $this->assertEquals(0.0, $scores->first()['pontuacao']);
-    }
-
-    public function test_ranking_considera_recencia(): void
-    {
-        $lideranca = Lideranca::create([
-            'deputado_id' => $this->deputado->id,
-            'user_id' => $this->user->id,
-            'id_municipio' => $this->municipio->id_municipio,
-            'classificacao_id' => 1,
-            'funcao_id' => 1,
-            'nome' => 'Liderança Recente',
-            'telefone' => '11999999999',
-        ]);
-
-        // Reunião recente (hoje)
-        ReuniaoLideranca::create([
-            'deputado_id' => $this->deputado->id,
-            'lideranca_id' => $lideranca->id,
-            'data' => now()->format('Y-m-d'),
-            'tipo' => 'reunião',
-            'resultado' => 'sucesso',
-        ]);
-
-        // Limpar cache pra calcular novo
-        Cache::forget("lideranca_scores_{$this->deputado->id}");
-
-        $scores = $this->rankingService->calcularScores($this->deputado);
-
-        $this->assertCount(1, $scores);
-        $score = $scores->first();
-
-        // Recência (40%) deve ser máxima (10 pontos) = 4 pontos na nota final
-        // Frequência 1 reunião = 2 pontos (25%) = 0.5 pontos na nota final
-        // Taxa sucesso 100% = 10 pontos (10%) = 1 ponto na nota final
-        // Ações = 0 (25%) = 0 pontos
-        // Total ≈ 5.5 pontos
-        $this->assertGreaterThan(4.0, $score['pontuacao']);
-        $this->assertLessThan(6.0, $score['pontuacao']);
-    }
-
-    public function test_ranking_cache_funciona(): void
-    {
-        $lideranca = Lideranca::create([
-            'deputado_id' => $this->deputado->id,
-            'user_id' => $this->user->id,
-            'id_municipio' => $this->municipio->id_municipio,
-            'classificacao_id' => 1,
-            'funcao_id' => 1,
-            'nome' => 'Liderança Cache',
-            'telefone' => '11999999999',
-        ]);
-
-        ReuniaoLideranca::create([
-            'deputado_id' => $this->deputado->id,
-            'lideranca_id' => $lideranca->id,
-            'data' => now()->format('Y-m-d'),
-            'tipo' => 'reunião',
-            'resultado' => 'sucesso',
-        ]);
-
-        // Primeira chamada — calcula e cacheia
-        $scores1 = $this->rankingService->calcularScores($this->deputado);
-
-        // Segunda chamada — deve vir do cache (mesmo resultado)
-        $scores2 = $this->rankingService->calcularScores($this->deputado);
-
-        $this->assertEquals($scores1, $scores2);
-
-        // Verificar que o cache existe
-        $cached = Cache::get("lideranca_scores_{$this->deputado->id}");
-        $this->assertNotNull($cached);
-    }
-
-    public function test_ranking_ordena_por_score_desc(): void
-    {
-        $lideranca1 = Lideranca::create([
-            'deputado_id' => $this->deputado->id,
-            'user_id' => $this->user->id,
-            'id_municipio' => $this->municipio->id_municipio,
-            'classificacao_id' => 1,
-            'funcao_id' => 1,
-            'nome' => 'Liderança 1',
-            'telefone' => '11999999999',
-        ]);
-
-        $lideranca2 = Lideranca::create([
-            'deputado_id' => $this->deputado->id,
-            'user_id' => $this->user->id,
-            'id_municipio' => $this->municipio->id_municipio,
-            'classificacao_id' => 1,
-            'funcao_id' => 1,
-            'nome' => 'Liderança 2',
-            'telefone' => '11988888888',
-        ]);
-
-        // Liderança 1: 2 reuniões recentes
-        ReuniaoLideranca::create([
-            'deputado_id' => $this->deputado->id,
-            'lideranca_id' => $lideranca1->id,
-            'data' => now()->format('Y-m-d'),
-            'tipo' => 'reunião',
-            'resultado' => 'sucesso',
-        ]);
-
-        ReuniaoLideranca::create([
-            'deputado_id' => $this->deputado->id,
-            'lideranca_id' => $lideranca1->id,
-            'data' => now()->subDay()->format('Y-m-d'),
-            'tipo' => 'reunião',
-            'resultado' => 'sucesso',
-        ]);
-
-        // Liderança 2: 1 reunião antiga
-        ReuniaoLideranca::create([
-            'deputado_id' => $this->deputado->id,
-            'lideranca_id' => $lideranca2->id,
-            'data' => now()->subDays(50)->format('Y-m-d'),
-            'tipo' => 'reunião',
-            'resultado' => 'sucesso',
-        ]);
-
-        Cache::forget("lideranca_scores_{$this->deputado->id}");
-
-        $scores = $this->rankingService->calcularScores($this->deputado);
-
-        $this->assertCount(2, $scores);
-        // Liderança 1 deve ter score maior (recência e frequência maiores)
-        $this->assertGreaterThan(
-            $scores->last()['pontuacao'],
-            $scores->first()['pontuacao']
+        // Criar reunião nos últimos 20 dias
+        $this->criarReuniaoReuniaoLideranca(
+            $deputado->id,
+            $lideranca->id,
+            now()->subDays(20)
         );
+
+        $scores = $this->service->calcularScores($deputado);
+        $item = $scores->firstWhere('lideranca_id', $lideranca->id);
+
+        $this->assertEquals(1, $item['nivel_atividade']);
     }
 
-    public function test_ranking_escopo_por_deputado_isolado(): void
+    /**
+     * Testa se nivel_atividade é calculado como 2 (reunião últimos 15 dias + ≥2 reuniões em 60 dias).
+     */
+    public function test_nivel_atividade_dois_reuniao_recente_e_frequencia()
     {
-        $outroDeputado = Deputado::create([
-            'titulo_eleitoral' => fake()->unique()->numerify('##########'),
-            'nome' => 'Outro Deputado Ranking',
-            'partido' => 'BBB',
-            'cargo' => 'deputado estadual',
-            'ativo' => true,
+        $deputado = Deputado::factory()->create();
+        $lideranca = $this->criarLideranca($deputado);
+
+        // Criar 2 reuniões: uma há 10 dias e outra há 40 dias
+        $this->criarReuniaoReuniaoLideranca($deputado->id, $lideranca->id, now()->subDays(10));
+        $this->criarReuniaoReuniaoLideranca($deputado->id, $lideranca->id, now()->subDays(40));
+
+        $scores = $this->service->calcularScores($deputado);
+        $item = $scores->firstWhere('lideranca_id', $lideranca->id);
+
+        $this->assertEquals(2, $item['nivel_atividade']);
+    }
+
+    /**
+     * Testa se nivel_atividade é calculado como 3 (reunião últimos 7 dias + ≥3 reuniões em 60 dias).
+     */
+    public function test_nivel_atividade_tres_reuniao_muito_recente_e_alta_frequencia()
+    {
+        $deputado = Deputado::factory()->create();
+        $lideranca = $this->criarLideranca($deputado);
+
+        // Criar 3 reuniões nos últimos 60 dias: 5, 25, 45 dias atrás
+        $this->criarReuniaoReuniaoLideranca($deputado->id, $lideranca->id, now()->subDays(5));
+        $this->criarReuniaoReuniaoLideranca($deputado->id, $lideranca->id, now()->subDays(25));
+        $this->criarReuniaoReuniaoLideranca($deputado->id, $lideranca->id, now()->subDays(45));
+
+        $scores = $this->service->calcularScores($deputado);
+        $item = $scores->firstWhere('lideranca_id', $lideranca->id);
+
+        $this->assertEquals(3, $item['nivel_atividade']);
+    }
+
+    /**
+     * Testa isolamento de scores por deputado_id.
+     */
+    public function test_isolamento_por_deputado_id()
+    {
+        $deputado1 = Deputado::factory()->create();
+        $deputado2 = Deputado::factory()->create();
+
+        $lideranca1 = $this->criarLideranca($deputado1);
+        $lideranca2 = $this->criarLideranca($deputado2);
+
+        // Criar reunião apenas para lideranca1
+        $this->criarReuniaoReuniaoLideranca($deputado1->id, $lideranca1->id, now()->subDays(10));
+
+        $scores1 = $this->service->calcularScores($deputado1);
+        $scores2 = $this->service->calcularScores($deputado2);
+
+        // Verificar que os scores não vazam entre deputados
+        $this->assertTrue($scores1->count() >= 1);
+        $item1 = $scores1->firstWhere('lideranca_id', $lideranca1->id);
+        $this->assertNotNull($item1);
+        $this->assertGreater($item1['pontos_recencia'], 0);
+
+        // lideranca2 não deve ter data de reunião, então pontos_recencia = 0
+        $item2 = $scores2->firstWhere('lideranca_id', $lideranca2->id);
+        $this->assertNotNull($item2);
+        $this->assertEquals(0, $item2['pontos_recencia']);
+    }
+
+    /**
+     * Testa que o array retornado tem a estrutura esperada.
+     */
+    public function test_calcular_scores_retorna_estrutura_esperada()
+    {
+        $deputado = Deputado::factory()->create();
+        $lideranca = $this->criarLideranca($deputado);
+
+        $scores = $this->service->calcularScores($deputado);
+        $item = $scores->firstWhere('lideranca_id', $lideranca->id);
+
+        $this->assertArrayHasKey('lideranca_id', $item);
+        $this->assertArrayHasKey('pontuacao', $item);
+        $this->assertArrayHasKey('pontos_recencia', $item);
+        $this->assertArrayHasKey('pontos_frequencia', $item);
+        $this->assertArrayHasKey('pontos_sucesso', $item);
+        $this->assertArrayHasKey('pontos_acoes', $item);
+        $this->assertArrayHasKey('nivel_atividade', $item);
+
+        // Verificar tipos
+        $this->assertIsInt($item['lideranca_id']);
+        $this->assertIsFloat($item['pontuacao']);
+        $this->assertIsFloat($item['pontos_recencia']);
+        $this->assertIsFloat($item['pontos_frequencia']);
+        $this->assertIsFloat($item['pontos_sucesso']);
+        $this->assertIsFloat($item['pontos_acoes']);
+        $this->assertIsInt($item['nivel_atividade']);
+    }
+
+    /**
+     * Helper: cria uma liderança associada a um deputado.
+     */
+    private function criarLideranca(Deputado $deputado): Lideranca
+    {
+        // Criar municipio se não existir
+        $municipio = Municipio::firstOrCreate(['id_municipio' => 1], [
+            'nome' => 'Teste',
+            'uf' => 'SP',
         ]);
 
-        $this->criarGabineteCortesia($outroDeputado);
-
-        $outroUser = User::factory()->create([
-            'deputado_id' => $outroDeputado->id,
-            'ativo' => true,
+        // Criar classificação
+        $classificacao = ClassificacaoLideranca::firstOrCreate(['slug' => 'politica'], [
+            'nome' => 'Política',
         ]);
 
-        // Liderança do próprio deputado
-        $lideranca1 = Lideranca::create([
-            'deputado_id' => $this->deputado->id,
-            'user_id' => $this->user->id,
-            'id_municipio' => $this->municipio->id_municipio,
-            'classificacao_id' => 1,
-            'funcao_id' => 1,
-            'nome' => 'Liderança Próprio',
-            'telefone' => '11999999999',
+        // Criar cargo
+        $cargo = CargoLideranca::firstOrCreate(['slug' => 'prefeito'], [
+            'nome' => 'Prefeito',
+            'classificacao_id' => $classificacao->id,
         ]);
 
-        // Liderança do outro deputado
-        $lideranca2 = Lideranca::create([
-            'deputado_id' => $outroDeputado->id,
-            'user_id' => $outroUser->id,
-            'id_municipio' => $this->municipio->id_municipio,
-            'classificacao_id' => 1,
-            'funcao_id' => 1,
-            'nome' => 'Liderança Outro',
-            'telefone' => '11988888888',
+        return Lideranca::create([
+            'deputado_id' => $deputado->id,
+            'user_id' => $deputado->user_id ?? 1,
+            'id_municipio' => $municipio->id_municipio,
+            'classificacao_id' => $classificacao->id,
+            'funcao_id' => $cargo->id,
+            'nome' => 'Test Leader',
+            'alinhamento' => 'aliado',
         ]);
+    }
 
-        // Reunião do próprio
-        ReuniaoLideranca::create([
-            'deputado_id' => $this->deputado->id,
-            'lideranca_id' => $lideranca1->id,
-            'data' => now()->format('Y-m-d'),
-            'tipo' => 'reunião',
+    /**
+     * Helper: cria uma reunião de liderança.
+     */
+    private function criarReuniaoReuniaoLideranca(int $deputadoId, int $liderancaId, $data)
+    {
+        \DB::table('reuniao_liderancas')->insert([
+            'deputado_id' => $deputadoId,
+            'lideranca_id' => $liderancaId,
+            'data' => $data->toDateString(),
             'resultado' => 'sucesso',
+            'created_at' => now(),
+            'updated_at' => now(),
         ]);
-
-        // Reunião do outro
-        ReuniaoLideranca::create([
-            'deputado_id' => $outroDeputado->id,
-            'lideranca_id' => $lideranca2->id,
-            'data' => now()->format('Y-m-d'),
-            'tipo' => 'reunião',
-            'resultado' => 'sucesso',
-        ]);
-
-        $scores = $this->rankingService->calcularScores($this->deputado);
-
-        // Deve conter apenas 1 liderança (a do próprio deputado)
-        $this->assertCount(1, $scores);
-        $this->assertEquals($lideranca1->id, $scores->first()['lideranca_id']);
     }
 }

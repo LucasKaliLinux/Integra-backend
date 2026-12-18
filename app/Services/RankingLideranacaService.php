@@ -16,7 +16,9 @@ class RankingLideranacaService
      * - 10% Taxa de sucesso (reuniões com resultado='sucesso' / total)
      * - 25% Ações (ponderadas por status nos últimos 180 dias, cap em 5)
      *
-     * @return Collection [lideranca_id, pontuacao, pontos_recencia, pontos_frequencia, pontos_sucesso, pontos_acoes]
+     * Inclui também nivel_atividade (0–3) derivado de recência e frequência.
+     *
+     * @return Collection [lideranca_id, pontuacao, pontos_recencia, pontos_frequencia, pontos_sucesso, pontos_acoes, nivel_atividade]
      */
     public function calcularScores(Deputado $deputado): Collection
     {
@@ -42,6 +44,11 @@ class RankingLideranacaService
                     $subnotaAcoes * 0.25
                 );
 
+                $nivelAtividade = $this->calcularNivelAtividade(
+                    $subnotaRecencia,
+                    $subnotaFrequencia
+                );
+
                 return [
                     'lideranca_id' => $liderancaId,
                     'pontuacao' => round($pontuacao, 2),
@@ -49,6 +56,7 @@ class RankingLideranacaService
                     'pontos_frequencia' => round($subnotaFrequencia, 2),
                     'pontos_sucesso' => round($subnotaTaxaSucesso, 2),
                     'pontos_acoes' => round($subnotaAcoes, 2),
+                    'nivel_atividade' => $nivelAtividade,
                 ];
             })->sortByDesc('pontuacao');
         });
@@ -162,5 +170,33 @@ class RankingLideranacaService
 
         // Cap em 5 ações efetivas = 10 pontos
         return min($totalPonderado * 2, 10);
+    }
+
+    /**
+     * Calcula nivel_atividade (0–3) a partir de recência e frequência.
+     * - 0: sem reunião últimos 60 dias (recencia ≤ 2)
+     * - 1: reunião últimos 30 dias (recencia ≤ 4)
+     * - 2: reunião últimos 15 dias E ≥2 reuniões em 60 dias (recencia ≤ 6 E frequencia ≥ 2)
+     * - 3: reunião últimos 7 dias E ≥3 reuniões em 60 dias (recencia ≤ 8 E frequencia ≥ 3)
+     */
+    private function calcularNivelAtividade(float $pontos_recencia, float $pontos_frequencia): int
+    {
+        // Nível 3: recência ≤ 8 (últimos 7 dias aprox.) E frequência ≥ 3 (≥3 reuniões em 60 dias)
+        if ($pontos_recencia >= 8 && $pontos_frequencia >= 6) {
+            return 3;
+        }
+
+        // Nível 2: recência ≤ 6 (últimos 15 dias aprox.) E frequência ≥ 2 (≥2 reuniões em 60 dias)
+        if ($pontos_recencia >= 6 && $pontos_frequencia >= 4) {
+            return 2;
+        }
+
+        // Nível 1: recência ≤ 4 (últimos 30 dias aprox.)
+        if ($pontos_recencia >= 4) {
+            return 1;
+        }
+
+        // Nível 0: sem reunião ou recência muito baixa (> 60 dias)
+        return 0;
     }
 }

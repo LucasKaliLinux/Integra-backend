@@ -29,8 +29,25 @@ class LiderancaController extends Controller
         }
 
         $perPage = min($request->input('per_page', 12), 16);
+        $paginated = $query->paginate($perPage)->withQueryString();
 
-        return LiderancaResource::collection($query->paginate($perPage)->withQueryString());
+        // Enriquecer APENAS o ramo paginado com engajamento (pontuação + subnotas)
+        $paginated->getCollection()->transform(function ($lideranca) {
+            $lideranca->engajamento = [
+                'pontuacao' => $lideranca->pontuacao,
+                'nivel_atividade' => $lideranca->nivel_atividade,
+                'subnotas' => $lideranca->subnotas_json ?? [
+                    'recencia' => null,
+                    'frequencia' => null,
+                    'sucesso' => null,
+                    'acoes' => null,
+                ],
+            ];
+
+            return $lideranca;
+        });
+
+        return LiderancaResource::collection($paginated);
     }
 
     public function store(StoreLiderancaRequest $request)

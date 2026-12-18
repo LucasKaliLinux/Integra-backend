@@ -44,6 +44,11 @@ class LiderancaResource extends JsonResource
                     'slug' => $this->funcao->slug,
                 ];
             }),
+
+            'engajamento' => $this->when(
+                isset($this->engajamento),
+                fn () => $this->engajamento
+            ),
         ];
     }
 }

@@ -20,6 +20,17 @@ class Lideranca extends Model
         'instagram',
         'data_nascimento',
         'observacao',
+        'pontuacao',
+        'nivel_atividade',
+        'subnotas_json',
+        'updated_engajamento_at',
+    ];
+
+    protected $casts = [
+        'pontuacao' => 'float',
+        'nivel_atividade' => 'integer',
+        'subnotas_json' => 'json',
+        'updated_engajamento_at' => 'datetime',
     ];
 
     protected $hidden = [

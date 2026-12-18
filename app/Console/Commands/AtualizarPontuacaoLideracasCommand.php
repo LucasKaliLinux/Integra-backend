@@ -36,15 +36,34 @@ class AtualizarPontuacaoLideracasCommand extends Command
             return self::SUCCESS;
         }
 
-        $this->info("Recalculando pontuação para {$totalDeputados} deputado(s)...");
+        $this->info("Recalculando e persistindo pontuação para {$totalDeputados} deputado(s)...");
 
-        $atualizados = 0;
+        $totalLinhas = 0;
         foreach ($deputados as $deputado) {
-            $rankingService->calcularScores($deputado);
-            $atualizados++;
+            $scoring = $rankingService->calcularScores($deputado);
+
+            foreach ($scoring as $item) {
+                $lideranca = $deputado->liderancas()->find($item['lideranca_id']);
+
+                if ($lideranca) {
+                    $lideranca->update([
+                        'pontuacao' => $item['pontuacao'],
+                        'nivel_atividade' => $item['nivel_atividade'],
+                        'subnotas_json' => [
+                            'recencia' => $item['pontos_recencia'],
+                            'frequencia' => $item['pontos_frequencia'],
+                            'sucesso' => $item['pontos_sucesso'],
+                            'acoes' => $item['pontos_acoes'],
+                        ],
+                        'updated_engajamento_at' => now(),
+                    ]);
+
+                    $totalLinhas++;
+                }
+            }
         }
 
-        $this->info("Pontuação de lideranças atualizada para {$atualizados} deputado(s).");
+        $this->info("Pontuação de {$totalLinhas} lideranças atualizada com sucesso.");
 
         return self::SUCCESS;
     }
