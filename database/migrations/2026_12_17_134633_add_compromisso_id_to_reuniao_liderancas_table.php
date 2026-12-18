@@ -22,14 +22,14 @@ return new class extends Migration
                 ->after('lideranca_id');
 
             // Evita duplicata: um compromisso + uma liderança = no máximo 1 reunião
-            $table->unique(['deputado_id', 'compromisso_id', 'lideranca_id']);
+            $table->unique(['deputado_id', 'compromisso_id', 'lideranca_id'], 'reuniao_lid_uniq');
         });
     }
 
     public function down(): void
     {
         Schema::table('reuniao_liderancas', function (Blueprint $table) {
-            $table->dropUnique(['deputado_id', 'compromisso_id', 'lideranca_id']);
+            $table->dropUnique('reuniao_lid_uniq');
             $table->dropForeign(['compromisso_id']);
             $table->dropColumn('compromisso_id');
         });
