@@ -63,6 +63,41 @@ class RankingLideranacaService
     }
 
     /**
+     * Define o conjunto de "destaques" (foguinho) do gabinete.
+     *
+     * Lê das COLUNAS PERSISTIDAS da tabela `liderancas` (atualizadas pelo command
+     * diário), NÃO do cache on-demand de `calcularScores`. Isso é deliberado: o
+     * conjunto de destaque e a ordenação da listagem precisam vir da MESMA fonte,
+     * senão badge e ordem divergem.
+     *
+     * - Gate A (significado): pontuacao >= 7 E nivel_atividade >= 1.
+     * - Gate B (escassez): entre os aprovados, ordena por pontuacao desc e
+     *   seleciona no máximo cap = min(8, max(1, floor(total * 0.15))), onde
+     *   total = total de lideranças do gabinete.
+     *
+     * @return array<int,int> Map [lideranca_id => nivel_atividade (1|2|3)]
+     */
+    public function destaquesDoGabinete(Deputado $deputado): array
+    {
+        $total = $deputado->liderancas()->count();
+
+        if ($total === 0) {
+            return [];
+        }
+
+        $cap = (int) min(8, max(1, (int) floor($total * 0.15)));
+
+        return $deputado->liderancas()
+            ->where('pontuacao', '>=', 7)
+            ->where('nivel_atividade', '>=', 1)
+            ->orderByDesc('pontuacao')
+            ->limit($cap)
+            ->pluck('nivel_atividade', 'id')
+            ->map(fn ($nivel) => (int) $nivel)
+            ->all();
+    }
+
+    /**
      * Subnota de Recência: 40% da nota total.
      * Decay linear 0–60 dias:
      * - 0 dias (hoje) = 10 pontos

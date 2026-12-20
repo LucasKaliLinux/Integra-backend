@@ -29,32 +29,41 @@ class LiderancaController extends Controller
                 // Vínculo eleitoral (para o bloco `eleicao` da listagem/ficha).
                 'politica',
             ])
-            ->filter($request->all())
-            ->latest();
+            ->filter($request->all());
 
         if ($request->boolean('all')) {
-            return LiderancaResource::collection($query->get());
+            return LiderancaResource::collection($query->latest()->get());
         }
+
+        $deputado = $request->user()->deputado;
+
+        // Conjunto de destaque ("foguinho") a partir das COLUNAS PERSISTIDAS
+        // (mesma fonte da ordenação). Map [lideranca_id => nivel_atividade 1|2|3].
+        $destaques = $rankingService->destaquesDoGabinete($deputado);
+        $destaqueIds = array_keys($destaques);
+
+        // Ordenação em duas chaves: flutua SÓ os fogos ao topo por pontuacao desc,
+        // preservando `latest()` para o restante. Com conjunto vazio, cai no
+        // `latest()` puro (ordem idêntica à de hoje) — `IN ()` quebraria o SQL.
+        if (! empty($destaqueIds)) {
+            $placeholders = implode(',', array_fill(0, count($destaqueIds), '?'));
+            $query->orderByRaw(
+                "CASE WHEN id IN ($placeholders) THEN pontuacao ELSE -1 END DESC",
+                $destaqueIds
+            );
+        }
+
+        $query->latest();
 
         $perPage = min($request->input('per_page', 12), 16);
         $paginated = $query->paginate($perPage)->withQueryString();
 
-        $deputado = $request->user()->deputado;
-
         // Scores recalculados on-demand (cacheados pelo service; o command diário
-        // é apenas rede de segurança). Chaveados por lideranca_id.
+        // é apenas rede de segurança). Alimentam o badge (pontuação + subnotas).
         $scores = $rankingService->calcularScores($deputado)->keyBy('lideranca_id');
 
-        // Top-5 "trending" a partir da coluna persistida pelo command diário.
-        $topIds = Lideranca::where('deputado_id', $deputado->id)
-            ->where('pontuacao', '>', 0)
-            ->orderByDesc('pontuacao')
-            ->limit(5)
-            ->pluck('id')
-            ->all();
-
-        // Enriquecer APENAS o ramo paginado com engajamento (pontuação + subnotas + trending)
-        $paginated->getCollection()->transform(function ($lideranca) use ($scores, $topIds) {
+        // Enriquecer APENAS o ramo paginado com engajamento (pontuação + subnotas + destaque)
+        $paginated->getCollection()->transform(function ($lideranca) use ($scores, $destaques) {
             $score = $scores->get($lideranca->id);
 
             $lideranca->engajamento = [
@@ -71,7 +80,7 @@ class LiderancaController extends Controller
                     'sucesso' => null,
                     'acoes' => null,
                 ],
-                'trending' => in_array($lideranca->id, $topIds, true),
+                'destaque' => $destaques[$lideranca->id] ?? 0,
             ];
 
             return $lideranca;

@@ -17,6 +17,7 @@ class DeputadoFactory extends Factory
     public function definition(): array
     {
         return [
+            'titulo_eleitoral' => fake()->unique()->numerify('############'),
             'nome' => fake()->name(),
             'ativo' => true,
         ];
