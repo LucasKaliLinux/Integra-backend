@@ -8,19 +8,26 @@ use App\Http\Requests\UpdateLiderancaRequest;
 use App\Http\Resources\LiderancaResource;
 use App\Models\CargoLideranca;
 use App\Models\Lideranca;
+use App\Services\EleicaoLiderancaService;
 use App\Services\FeedService;
+use App\Services\ImagemService;
 use App\Services\RankingLideranacaService;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 
 class LiderancaController extends Controller
 {
-    public function index(Request $request, RankingLideranacaService $rankingService)
+    public function index(Request $request, RankingLideranacaService $rankingService, EleicaoLiderancaService $eleicaoService)
     {
         $query = Lideranca::where('deputado_id', $request->user()->deputado_id)
             ->with([
                 'municipio:id_municipio,nome',
                 'classificacao:id,nome,slug',
                 'funcao:id,nome,slug',
+                // Vínculo eleitoral (para o bloco `eleicao` da listagem/ficha).
+                'politica',
             ])
             ->filter($request->all())
             ->latest();
@@ -70,6 +77,9 @@ class LiderancaController extends Controller
             return $lideranca;
         });
 
+        // Bloco eleitoral em lote (2 queries no total; sem N+1).
+        $eleicaoService->anexar($paginated->getCollection());
+
         return LiderancaResource::collection($paginated);
     }
 
@@ -101,15 +111,21 @@ class LiderancaController extends Controller
         return new LiderancaResource($lideranca);
     }
 
-    public function show(Request $request, string $id)
+    public function show(Request $request, string $id, EleicaoLiderancaService $eleicaoService)
     {
         $lideranca = Lideranca::where('deputado_id', $request->user()->deputado_id)->with([
             'municipio',
             'classificacao',
             'funcao',
+            // Vínculo eleitoral (bloco `eleicao` da ficha).
+            'politica',
+            // Ações solicitadas pela liderança (ficha lateral) — só o necessário.
+            'acoes' => fn ($q) => $q->with(['status', 'municipio'])->orderByDesc('ano'),
         ])->findOrFail($id);
 
         $this->authorize('view', $lideranca);
+
+        $eleicaoService->anexar(collect([$lideranca]));
 
         return new LiderancaResource($lideranca);
     }
@@ -117,14 +133,14 @@ class LiderancaController extends Controller
     public function update(UpdateLiderancaRequest $request, $id)
     {
         $lideranca = Lideranca::where('deputado_id', $request->user()->deputado_id)
-            ->with('funcao')
+            ->with(['funcao', 'classificacao'])
             ->findOrFail($id);
 
         $this->authorize('update', $lideranca);
 
-        $isPrefeitoOuVereador = in_array($lideranca->funcao?->slug, ['prefeito', 'vereador']);
-
-        if ($isPrefeitoOuVereador) {
+        // Conceito canônico de "política": classificacao.slug === 'politica'.
+        // `classificacao` é eager-loaded acima para o predicado não disparar query extra.
+        if ($lideranca->isPolitica()) {
             // ⬇️ ATUALIZADO: Incluído 'instagram'
             $lideranca->update($request->only(['telefone', 'instagram', 'observacao']));
         } else {
@@ -152,7 +168,11 @@ class LiderancaController extends Controller
             'municipio_nome' => $lideranca->municipio?->nome,
         ]);
 
-        return new LiderancaResource($lideranca->fresh());
+        $fresh = $lideranca->fresh();
+        $fresh->load(['politica', 'classificacao']);
+        app(EleicaoLiderancaService::class)->anexar(collect([$fresh]));
+
+        return new LiderancaResource($fresh);
     }
 
     public function destroy(Request $request, $id)
@@ -174,6 +194,148 @@ class LiderancaController extends Controller
         FeedService::registrar('excluir', 'lideranca', $liderancaId, (string) $nome);
 
         return response()->json(['message' => 'Deletado com sucesso']);
+    }
+
+    /**
+     * Upload manual da foto da liderança.
+     *
+     * Vale para QUALQUER liderança (inclusive políticas): a foto é tratada FORA
+     * do fluxo de `update()`, então não esbarra no bloqueio de edição dos dados
+     * sincronizados do TSE. Grava em disco PRIVADO ('local') e substitui a anterior.
+     */
+    public function uploadFoto(Request $request, string $id, ImagemService $imagens)
+    {
+        $this->validateFoto($request);
+
+        $lideranca = Lideranca::where('deputado_id', $request->user()->deputado_id)->findOrFail($id);
+        $this->authorize('update', $lideranca);
+
+        $binario = $imagens->processarArquivo($request->file('foto'));
+        $novoPath = 'liderancas/fotos/'.Str::uuid()->toString().'.jpg';
+
+        DB::beginTransaction();
+
+        try {
+            Storage::disk('local')->put($novoPath, $binario);
+
+            $antigoPath = $lideranca->foto_path;
+            $lideranca->foto_path = $novoPath;
+            $lideranca->save();
+
+            DB::commit();
+
+            // Remove a anterior só depois do commit (não perder a nova em caso de rollback).
+            $this->removerFoto($antigoPath);
+
+            return (new LiderancaResource($lideranca))
+                ->additional(['message' => 'Foto enviada com sucesso.']);
+        } catch (\Throwable $e) {
+            DB::rollBack();
+            $this->removerFoto($novoPath);
+
+            return response()->json(['message' => 'Erro ao enviar a foto.'], 500);
+        }
+    }
+
+    /**
+     * Remove a foto da liderança (volta ao avatar padrão no frontend).
+     */
+    public function deleteFoto(Request $request, string $id)
+    {
+        $lideranca = Lideranca::where('deputado_id', $request->user()->deputado_id)->findOrFail($id);
+        $this->authorize('update', $lideranca);
+
+        if (! $lideranca->foto_path) {
+            return response()->json(['message' => 'Nenhuma foto cadastrada.'], 404);
+        }
+
+        $antigoPath = $lideranca->foto_path;
+        $lideranca->foto_path = null;
+        $lideranca->save();
+
+        $this->removerFoto($antigoPath);
+
+        return response()->json(['message' => 'Foto removida com sucesso.']);
+    }
+
+    /**
+     * Streaming autorizado da foto (disco privado). Escopado por deputado_id e
+     * pela Policy `view`; valida path traversal antes de servir.
+     */
+    public function fotoShow(Request $request, string $id)
+    {
+        $lideranca = Lideranca::where('deputado_id', $request->user()->deputado_id)->findOrFail($id);
+        $this->authorize('view', $lideranca);
+
+        if (! $lideranca->foto_path) {
+            return response()->json(['message' => 'Nenhuma foto cadastrada.'], 404);
+        }
+
+        $disk = Storage::disk('local');
+
+        if (! $disk->exists($lideranca->foto_path)) {
+            // Registro aponta para arquivo inexistente: limpa e responde 404.
+            $lideranca->foto_path = null;
+            $lideranca->save();
+
+            return response()->json(['message' => 'Arquivo não encontrado.'], 404);
+        }
+
+        $fullPath = $disk->path($lideranca->foto_path);
+        $basePath = $disk->path('liderancas/fotos');
+
+        if (strpos(realpath($fullPath), realpath($basePath)) !== 0) {
+            abort(403, 'Acesso negado.');
+        }
+
+        return response()->file($fullPath, [
+            'Content-Type' => 'image/jpeg',
+            'Cache-Control' => 'private, max-age=86400',
+            'X-Content-Type-Options' => 'nosniff',
+        ]);
+    }
+
+    /**
+     * Validação dupla do upload: regra `mimes` (extensão/declarado) + checagem do
+     * MIME REAL via finfo (espelha AcaoController::validateInstrumento).
+     */
+    private function validateFoto(Request $request): void
+    {
+        $request->validate([
+            'foto' => [
+                'required',
+                'file',
+                'mimes:jpg,jpeg,png,webp',
+                'max:5120',
+                function ($attribute, $value, $fail) {
+                    $permitidos = ['image/jpeg', 'image/png', 'image/webp'];
+
+                    if (! in_array($value->getMimeType(), $permitidos)) {
+                        $fail('O tipo de arquivo não é permitido.');
+                    }
+
+                    $finfo = finfo_open(FILEINFO_MIME_TYPE);
+                    $realMime = finfo_file($finfo, $value->getRealPath());
+                    finfo_close($finfo);
+
+                    if (! in_array($realMime, $permitidos)) {
+                        $fail('O arquivo possui conteúdo inválido.');
+                    }
+                },
+            ],
+        ], [
+            'foto.required' => 'Você precisa enviar uma imagem.',
+            'foto.file' => 'O arquivo enviado é inválido.',
+            'foto.mimes' => 'A imagem deve ser JPG, PNG ou WEBP.',
+            'foto.max' => 'A imagem deve ter no máximo 5MB.',
+        ]);
+    }
+
+    private function removerFoto(?string $path): void
+    {
+        if ($path && Storage::disk('local')->exists($path)) {
+            Storage::disk('local')->delete($path);
+        }
     }
 
     /**

@@ -49,6 +49,9 @@ class AcaoResource extends JsonResource
             ],
             'observacao' => $this->observacao,
             'instrumento' => InstrumentoHelper::buildFromPath($this->instrumento_path, $this->updated_at),
+            // Badge "X fotos" (seção Trabalho) — presente quando a contagem foi
+            // carregada (show/update/store); omitido em contextos sem withCount.
+            'fotos_count' => $this->whenCounted('fotos'),
         ];
     }
 }

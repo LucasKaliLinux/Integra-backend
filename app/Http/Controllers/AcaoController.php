@@ -33,6 +33,7 @@ class AcaoController extends Controller
                 'instrumento_path',
             ])
             ->with($this->listRelations())
+            ->withCount('fotos') // badge "X fotos" na listagem (seção Trabalho)
             ->filter($request->all())
             ->sort($request->input('sort_by'), $request->input('sort_order'));
 
@@ -73,6 +74,7 @@ class AcaoController extends Controller
 
         // Recarregar após transação
         $acao->load($this->detailRelations());
+        $acao->loadCount('fotos'); // fotos_count = 0 numa ação recém-criada
 
         // Feed da equipe (append-only, à prova de falha) — após o commit.
         FeedService::registrar('criar', 'acao', $acao->id, (string) $acao->titulo);
@@ -295,6 +297,7 @@ class AcaoController extends Controller
                 'nome' => $lideranca->nome,
             ])->values(),
             'instrumento_path' => $acao->instrumento_path ? md5($acao->instrumento_path) : null,
+            'fotos_count' => (int) ($acao->fotos_count ?? 0),
         ];
     }
 
@@ -302,6 +305,7 @@ class AcaoController extends Controller
     {
         return $this->baseAcaoQuery($request)
             ->with($relations)
+            ->withCount('fotos') // expõe fotos_count no show/update (AcaoResource)
             ->findOrFail($id);
     }
 

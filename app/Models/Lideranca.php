@@ -35,6 +35,8 @@ class Lideranca extends Model
 
     protected $hidden = [
         'slug',
+        // Caminho físico no disco privado nunca sai cru — a ficha recebe `foto_url`.
+        'foto_path',
     ];
 
     public function scopeForDeputado($query, $deputadoId)
@@ -119,6 +121,24 @@ class Lideranca extends Model
     public function funcao()
     {
         return $this->belongsTo(CargoLideranca::class, 'funcao_id');
+    }
+
+    /**
+     * Vínculo eleitoral (só existe para lideranças políticas vindas do TSE).
+     * A presença desta relação é o que distingue política de manual na ficha.
+     */
+    public function politica()
+    {
+        return $this->hasOne(LiderancaPolitica::class, 'lideranca_id');
+    }
+
+    /**
+     * Ações em que esta liderança foi vinculada (demandas solicitadas por ela).
+     * Inverso de Acao::liderancas(), pelo mesmo pivot acao_lideranca.
+     */
+    public function acoes()
+    {
+        return $this->belongsToMany(Acao::class, 'acao_lideranca');
     }
 
     public static function classificacaoEditavel($classificacaoId): bool

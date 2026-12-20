@@ -79,6 +79,26 @@ class Acao extends Model
         return $this->hasMany(AcaoHistorico::class, 'acao_id')->orderBy('created_at');
     }
 
+    /**
+     * Fotos da seção "Trabalho" — ordenadas da mais recente para a mais antiga
+     * (a ordenação é cronológica; a coluna `ordem` é reservada para o futuro).
+     */
+    public function fotos()
+    {
+        return $this->hasMany(AcaoFoto::class, 'acao_id')->orderByDesc('created_at');
+    }
+
+    protected static function booted(): void
+    {
+        // Acao NÃO usa SoftDeletes. O cascadeOnDelete de acao_fotos apagaria as
+        // LINHAS no banco, mas sem disparar o evento deleting de cada AcaoFoto —
+        // os ARQUIVOS ficariam órfãos no disco privado. Deletamos as fotos via
+        // Eloquent para que cada uma dispare seu próprio deleting e limpe o disco.
+        static::deleting(function (Acao $acao) {
+            $acao->fotos()->get()->each->delete();
+        });
+    }
+
     public function scopeForDeputado($query, $deputadoId)
     {
         return $query->where('deputado_id', $deputadoId);

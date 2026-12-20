@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\AcaoController;
+use App\Http\Controllers\AcaoFotoController;
 use App\Http\Controllers\AgendaAniversarioController;
 use App\Http\Controllers\AniversarioController;
 use App\Http\Controllers\AniversarioMunicipioController;
@@ -92,6 +93,14 @@ Route::get('/email/verify/{id}/{hash}', [EmailVerificationController::class, 've
 Route::post('/webhooks/asaas', [AsaasWebhookController::class, 'handle'])
     ->middleware('throttle:asaas-webhook');
 
+// Streaming da foto da seção "Trabalho" (disco privado). PÚBLICA de propósito:
+// a URL vai num <img src>, que não trafega bearer. Protegida por assinatura
+// temporária (`signed`) gerada SÓ em queries escopadas do dono; o controller
+// ainda revalida o deputado_id embutido (defesa em profundidade).
+Route::get('/trabalho/fotos/{foto}/arquivo', [AcaoFotoController::class, 'arquivo'])
+    ->middleware('signed')
+    ->name('trabalho.foto.arquivo');
+
 Route::middleware(['auth:sanctum', 'active'])->group(function () {
     // Reenvio do link de verificação (throttle por usuário+IP).
     Route::post('/email/verify/resend', [EmailVerificationController::class, 'resend'])
@@ -175,6 +184,10 @@ Route::middleware(['auth:sanctum', 'active'])->group(function () {
             // Busca universal (dropdown da Sala de Situação): ações, lideranças,
             // municípios e compromissos. Escopo estrito por deputado_id.
             Route::get('/me/search', [SearchController::class, 'index']);
+
+            // Seção "Trabalho": galeria agregada de fotos (todas as ações do
+            // deputado), paginada e filtrável. Escopo estrito por deputado_id.
+            Route::get('/me/trabalho/fotos', [AcaoFotoController::class, 'galeria']);
         });
 
         // Gestão de equipe é OPERACIONAL: exige gabinete com acesso liberado
@@ -232,6 +245,12 @@ Route::middleware(['auth:sanctum', 'active'])->group(function () {
             Route::delete('/{id}/instrumento', [AcaoController::class, 'deleteInstrumento']);
             Route::get('/{id}/instrumento', [AcaoController::class, 'downloadInstrumento']);
 
+            // Fotos da ação (seção "Trabalho") — escopo por deputado + authorize.
+            Route::get('/{id}/fotos', [AcaoFotoController::class, 'index']);
+            Route::post('/{id}/fotos', [AcaoFotoController::class, 'store']);
+            Route::patch('/{id}/fotos/{foto}', [AcaoFotoController::class, 'update']);
+            Route::delete('/{id}/fotos/{foto}', [AcaoFotoController::class, 'destroy']);
+
             // upload de ações
             Route::post('/import', [ImportAcaoController::class, 'store']);
             Route::get('/import/{id}', [ImportAcaoController::class, 'show']);
@@ -257,6 +276,13 @@ Route::middleware(['auth:sanctum', 'active'])->group(function () {
 
             // Lideranças com autocomplete por município (para participantes de compromissos)
             Route::get('/liderancas/por-municipio', [LiderancaController::class, 'porMunicipio']);
+
+            // Foto da liderança (disco privado, serving autorizado). Antes do
+            // apiResource para precedência explícita das rotas customizadas.
+            Route::post('/liderancas/{id}/foto', [LiderancaController::class, 'uploadFoto']);
+            Route::delete('/liderancas/{id}/foto', [LiderancaController::class, 'deleteFoto']);
+            Route::get('/liderancas/{id}/foto', [LiderancaController::class, 'fotoShow']);
+
             Route::apiResource('liderancas', LiderancaController::class);
 
             // Histórico de reuniões com lideranças (Item 3 — validação).
