@@ -277,6 +277,10 @@ Route::middleware(['auth:sanctum', 'active'])->group(function () {
             // Lideranças com autocomplete por município (para participantes de compromissos)
             Route::get('/liderancas/por-municipio', [LiderancaController::class, 'porMunicipio']);
 
+            // Mapa de calor de lideranças (agregação por município). Antes do
+            // apiResource para não colidir com /liderancas/{lideranca}.
+            Route::get('/liderancas/mapa', [LiderancaController::class, 'mapa']);
+
             // Foto da liderança (disco privado, serving autorizado). Antes do
             // apiResource para precedência explícita das rotas customizadas.
             Route::post('/liderancas/{id}/foto', [LiderancaController::class, 'uploadFoto']);

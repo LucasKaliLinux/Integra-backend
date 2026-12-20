@@ -13,6 +13,7 @@ use App\Services\FeedService;
 use App\Services\ImagemService;
 use App\Services\RankingLideranacaService;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -112,6 +113,7 @@ class LiderancaController extends Controller
 
         CacheHelper::invalidarMunicipio($lideranca->id_municipio, $request->user()->id);
         CacheHelper::invalidarMapaEstrategico($lideranca->deputado_id);
+        CacheHelper::invalidarMapaLiderancas($lideranca->deputado_id);
 
         FeedService::registrar('criar', 'lideranca', $lideranca->id, (string) $lideranca->nome, [
             'municipio_nome' => $lideranca->municipio?->nome,
@@ -172,6 +174,7 @@ class LiderancaController extends Controller
 
         CacheHelper::invalidarMunicipio($lideranca->id_municipio, $request->user()->id);
         CacheHelper::invalidarMapaEstrategico($lideranca->deputado_id);
+        CacheHelper::invalidarMapaLiderancas($lideranca->deputado_id);
 
         FeedService::registrar('editar', 'lideranca', $lideranca->id, (string) $lideranca->nome, [
             'municipio_nome' => $lideranca->municipio?->nome,
@@ -199,6 +202,7 @@ class LiderancaController extends Controller
 
         CacheHelper::invalidarMunicipio($idMunicipio, $request->user()->id);
         CacheHelper::invalidarMapaEstrategico($deputadoId);
+        CacheHelper::invalidarMapaLiderancas($deputadoId);
 
         FeedService::registrar('excluir', 'lideranca', $liderancaId, (string) $nome);
 
@@ -345,6 +349,54 @@ class LiderancaController extends Controller
         if ($path && Storage::disk('local')->exists($path)) {
             Storage::disk('local')->delete($path);
         }
+    }
+
+    /**
+     * Agregação por município para o MAPA DE CALOR de lideranças do painel.
+     *
+     * Lê as colunas PERSISTIDAS (`pontuacao`, `nivel_atividade`) da tabela
+     * `liderancas` — recalculadas diariamente por `liderancas:atualizar-pontuacao`.
+     * NÃO chama o RankingLideranacaService em request: é só um groupBy barato.
+     *
+     * Escopado SEMPRE pelo deputado do usuário autenticado (ownership). Retorna
+     * apenas municípios com ≥1 liderança. Cacheado por deputado (~10 min), como
+     * EstrategiaController@mapa — a resposta é a mesma para todo o gabinete.
+     *
+     * `destaques` usa o MESMO Gate A do foguinho da listagem
+     * (RankingLideranacaService::destaquesDoGabinete): pontuacao >= 7 E
+     * nivel_atividade >= 1.
+     */
+    public function mapa(Request $request)
+    {
+        $user = $request->user();
+
+        $municipios = Cache::remember(
+            "mapa_liderancas_{$user->deputado_id}",
+            600,
+            fn () => DB::table('liderancas as l')
+                ->join('municipios as m', 'm.id_municipio', '=', 'l.id_municipio')
+                ->where('l.deputado_id', $user->deputado_id)
+                ->groupBy('l.id_municipio', 'm.nome')
+                ->orderBy('m.nome')
+                ->select([
+                    'l.id_municipio',
+                    'm.nome',
+                    DB::raw('COUNT(*) as total'),
+                    DB::raw('ROUND(AVG(l.pontuacao), 1) as pontuacao_media'),
+                    DB::raw('SUM(CASE WHEN l.pontuacao >= 7 AND l.nivel_atividade >= 1 THEN 1 ELSE 0 END) as destaques'),
+                ])
+                ->get()
+                ->map(fn ($row) => [
+                    'id_municipio' => (int) $row->id_municipio,
+                    'nome' => $row->nome,
+                    'total' => (int) $row->total,
+                    'pontuacao_media' => (float) ($row->pontuacao_media ?? 0),
+                    'destaques' => (int) $row->destaques,
+                ])
+                ->values()
+        );
+
+        return response()->json(['data' => $municipios]);
     }
 
     /**

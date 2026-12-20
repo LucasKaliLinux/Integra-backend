@@ -77,6 +77,17 @@ class CacheHelper
     }
 
     /**
+     * Invalida o cache do mapa de calor de lideranças (agregação por município,
+     * por deputado). Mesma lógica de agregação por deputado do mapa estratégico:
+     * a resposta é a mesma para todo usuário do mesmo gabinete. Chamado quando
+     * uma liderança é criada/editada/removida (muda total/destaques do município).
+     */
+    public static function invalidarMapaLiderancas(int $deputadoId): void
+    {
+        Cache::forget("mapa_liderancas_{$deputadoId}");
+    }
+
+    /**
      * Invalida TUDO relacionado ao usuário
      * (Útil quando faz mudanças grandes tipo sync de municípios ou importação em massa)
      */
