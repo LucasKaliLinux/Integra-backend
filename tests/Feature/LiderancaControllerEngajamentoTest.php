@@ -8,13 +8,13 @@ use App\Models\Deputado;
 use App\Models\Lideranca;
 use App\Models\Municipio;
 use App\Models\User;
-use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
 
 class LiderancaControllerEngajamentoTest extends TestCase
 {
-    use RefreshDatabase;
+    use DatabaseTransactions;
 
     private User $user;
 
