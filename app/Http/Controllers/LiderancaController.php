@@ -33,7 +33,10 @@ class LiderancaController extends Controller
             ->filter($request->all());
 
         if ($request->boolean('all')) {
-            return LiderancaResource::collection($query->latest()->get());
+            $todas = $query->latest()->get();
+            $this->anexarFotoCandidato($todas);
+
+            return LiderancaResource::collection($todas);
         }
 
         $deputado = $request->user()->deputado;
@@ -90,6 +93,10 @@ class LiderancaController extends Controller
         // Bloco eleitoral em lote (2 queries no total; sem N+1).
         $eleicaoService->anexar($paginated->getCollection());
 
+        // Disponibilidade da foto global do candidato (herança por referência),
+        // pré-carregada em lote para o fallback de `foto_url` do Resource.
+        $this->anexarFotoCandidato($paginated->getCollection());
+
         return LiderancaResource::collection($paginated);
     }
 
@@ -137,6 +144,7 @@ class LiderancaController extends Controller
         $this->authorize('view', $lideranca);
 
         $eleicaoService->anexar(collect([$lideranca]));
+        $this->anexarFotoCandidato(collect([$lideranca]));
 
         return new LiderancaResource($lideranca);
     }
@@ -183,6 +191,7 @@ class LiderancaController extends Controller
         $fresh = $lideranca->fresh();
         $fresh->load(['politica', 'classificacao']);
         app(EleicaoLiderancaService::class)->anexar(collect([$fresh]));
+        $this->anexarFotoCandidato(collect([$fresh]));
 
         return new LiderancaResource($fresh);
     }
@@ -348,6 +357,52 @@ class LiderancaController extends Controller
     {
         if ($path && Storage::disk('local')->exists($path)) {
             Storage::disk('local')->delete($path);
+        }
+    }
+
+    /**
+     * Pré-carrega, em UMA query, quais lideranças políticas têm foto global do
+     * candidato no store `candidato_fotos` (herança por referência) e marca o
+     * flag transitório `candidato_tem_foto` em cada model — consumido pelo
+     * fallback de `foto_url` do LiderancaResource (sem N+1).
+     *
+     * @param  iterable<\App\Models\Lideranca>  $liderancas
+     */
+    private function anexarFotoCandidato(iterable $liderancas): void
+    {
+        $colecao = collect($liderancas);
+
+        // Só lideranças políticas com vínculo eleitoral carregado têm candidato.
+        $politicas = $colecao->filter(
+            fn ($l) => $l->isPolitica() && $l->relationLoaded('politica') && $l->politica
+        );
+
+        $disponiveis = collect();
+
+        if ($politicas->isNotEmpty()) {
+            $seqs = $politicas
+                ->map(fn ($l) => (int) $l->politica->sequencial_candidato)
+                ->unique()
+                ->values()
+                ->all();
+
+            // Chave "ano:sequencial" para distinguir fotos de anos diferentes.
+            $disponiveis = DB::table('candidato_fotos')
+                ->whereIn('sequencial_candidato', $seqs)
+                ->get(['ano', 'sequencial_candidato'])
+                ->map(fn ($r) => ((int) $r->ano).':'.((int) $r->sequencial_candidato))
+                ->flip();
+        }
+
+        foreach ($colecao as $l) {
+            $tem = false;
+
+            if ($l->isPolitica() && $l->relationLoaded('politica') && $l->politica) {
+                $chave = ((int) $l->politica->ano).':'.((int) $l->politica->sequencial_candidato);
+                $tem = $disponiveis->has($chave);
+            }
+
+            $l->candidato_tem_foto = $tem;
         }
     }
 

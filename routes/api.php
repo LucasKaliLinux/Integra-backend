@@ -203,6 +203,9 @@ Route::middleware(['auth:sanctum', 'active'])->group(function () {
         Route::prefix('/me/estrategia')->middleware('plano')->group(function () {
 
             Route::prefix('/lideranca')->group(function () {
+                // Foto global do candidato (store candidato_fotos). Antes de `/{id}`
+                // para o segmento literal `foto` não ser capturado como municipio.
+                Route::get('/foto/{sequencial}', [EstrategiaLiderancaController::class, 'foto']);
                 Route::get('/{id}', [EstrategiaLiderancaController::class, 'index']);
                 Route::get('/{id}/selecionados', [EstrategiaLiderancaController::class, 'selecionados']);
                 Route::post('/', [EstrategiaLiderancaController::class, 'store']);

@@ -13,6 +13,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Storage;
 
 class EstrategiaLiderancaController extends Controller
 {
@@ -71,6 +72,10 @@ class EstrategiaLiderancaController extends Controller
             ];
         });
 
+        // `foto_url` resolvida FORA do cache de dados: reflete imports de foto
+        // feitos depois (sem esperar o TTL). Lookup em lote em candidato_fotos.
+        $this->anexarFotoUrl($dados);
+
         return response()->json([
             'prefeito' => EstrategiaLiderancaResource::collection($dados['prefeitos']),
             'vereadores' => [
@@ -98,6 +103,103 @@ class EstrategiaLiderancaController extends Controller
             ->toArray();
 
         return response()->json(['selecionados' => $selecionados]);
+    }
+
+    /**
+     * Streaming autorizado da foto GLOBAL de um candidato (store candidato_fotos).
+     *
+     * Dado PÚBLICO da base eleitoral: NÃO há escopo por deputado — mas o input é
+     * validado (sequencial inteiro) e nada além da imagem é exposto (404 se não
+     * existir). Mesma mecânica de disco privado do LiderancaController::fotoShow.
+     */
+    public function foto(Request $request, string $sequencial)
+    {
+        if (! ctype_digit($sequencial)) {
+            abort(404);
+        }
+
+        $ano = (int) $request->query('ano', (string) self::ANO_ELEICAO);
+
+        $registro = DB::table('candidato_fotos')
+            ->where('ano', $ano)
+            ->where('sequencial_candidato', (int) $sequencial)
+            ->first();
+
+        if (! $registro) {
+            abort(404);
+        }
+
+        $disk = Storage::disk('local');
+
+        if (! $disk->exists($registro->foto_path)) {
+            abort(404);
+        }
+
+        // Confinamento falha-FECHADA: realpath() === false (arquivo/base ausente)
+        // é negação explícita, e a comparação usa separador final para evitar que
+        // um prefixo de string frouxo (ex.: .../candidatos/fotos-x) passe.
+        $realFull = realpath($disk->path($registro->foto_path));
+        $realBase = realpath($disk->path('candidatos/fotos'));
+
+        if ($realFull === false || $realBase === false) {
+            abort(404);
+        }
+
+        $baseComSep = rtrim($realBase, DIRECTORY_SEPARATOR).DIRECTORY_SEPARATOR;
+
+        if (strpos($realFull, $baseComSep) !== 0) {
+            abort(403, 'Acesso negado.');
+        }
+
+        $fullPath = $realFull;
+
+        return response()->file($fullPath, [
+            'Content-Type' => 'image/jpeg',
+            'Cache-Control' => 'private, max-age=86400',
+            'X-Content-Type-Options' => 'nosniff',
+        ]);
+    }
+
+    /**
+     * Anexa `foto_url` (URL do endpoint de streaming) a cada candidato da listagem
+     * 2024, quando houver foto global no store. Lookup em lote (1 query) — sem N+1.
+     *
+     * @param  array{prefeitos:\Illuminate\Support\Collection,vereadores:\Illuminate\Pagination\LengthAwarePaginator}  $dados
+     */
+    private function anexarFotoUrl(array $dados): void
+    {
+        $vereadores = $dados['vereadores']->items();
+
+        $seqs = collect($dados['prefeitos'])
+            ->concat($vereadores)
+            ->pluck('sequencial_candidato')
+            ->filter()
+            ->map(fn ($s) => (int) $s)
+            ->unique()
+            ->values();
+
+        $comFoto = $seqs->isEmpty()
+            ? collect()
+            : DB::table('candidato_fotos')
+                ->where('ano', self::ANO_ELEICAO)
+                ->whereIn('sequencial_candidato', $seqs->all())
+                ->pluck('sequencial_candidato')
+                ->map(fn ($s) => (int) $s)
+                ->flip();
+
+        $atribuir = function ($row) use ($comFoto) {
+            $seq = (int) $row->sequencial_candidato;
+            $row->foto_url = $comFoto->has($seq)
+                ? '/me/estrategia/lideranca/foto/'.$seq.'?ano='.self::ANO_ELEICAO
+                : null;
+        };
+
+        foreach ($dados['prefeitos'] as $row) {
+            $atribuir($row);
+        }
+        foreach ($vereadores as $row) {
+            $atribuir($row);
+        }
     }
 
     public function store(StoreLiderancaPoliticaRequest $request)

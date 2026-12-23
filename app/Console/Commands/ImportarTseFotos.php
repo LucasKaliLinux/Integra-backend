@@ -9,11 +9,10 @@ class ImportarTseFotos extends Command
 {
     protected $signature = 'tse:importar-fotos
         {zip : caminho do ZIP de fotos de candidatos do TSE (Dados Abertos)}
-        {--ano= : ano eleitoral a casar (obrigatório, ex.: --ano=2024)}
-        {--uf=BA : UF (informativo)}
-        {--force : sobrescreve fotos já existentes, inclusive as enviadas manualmente}';
+        {--ano= : ano eleitoral das fotos (obrigatório, ex.: --ano=2024)}
+        {--force : sobrescreve fotos de candidatos já importadas}';
 
-    protected $description = 'Importa fotos de candidatos do TSE (ZIP) e vincula às lideranças políticas por sequencial_candidato + ano.';
+    protected $description = 'Importa fotos de candidatos do TSE (ZIP) para o store global candidato_fotos, por sequencial_candidato + ano.';
 
     public function handle(TseFotoImportService $service): int
     {
@@ -33,9 +32,8 @@ class ImportarTseFotos extends Command
         }
 
         $force = (bool) $this->option('force');
-        $uf = strtoupper((string) $this->option('uf'));
 
-        $this->info("Importando fotos TSE — ano {$ano}, UF {$uf}".($force ? ' (--force)' : ''));
+        $this->info("Importando fotos de candidatos TSE — ano {$ano}".($force ? ' (--force)' : ''));
         $this->line("ZIP: {$zip}");
 
         $bar = null;

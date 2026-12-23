@@ -28,10 +28,9 @@ class LiderancaResource extends JsonResource
             'is_politica' => (bool) $this->isPolitica(),
 
             // Endpoint autorizado de streaming (disco privado) — nunca o path cru.
-            // `?v=` quebra cache quando a foto é trocada. Null quando não há foto.
-            'foto_url' => $this->foto_path
-                ? '/liderancas/'.$this->id.'/foto?v='.(optional($this->updated_at)->timestamp ?? 0)
-                : null,
+            // Cascata: foto própria (upload manual) > foto global do candidato
+            // (herança por referência, TSE) > null. Ver resolverFotoUrl().
+            'foto_url' => $this->resolverFotoUrl(),
 
             // Bloco eleitoral: array para lideranças políticas (enriquecido pelo
             // EleicaoLiderancaService no show/index/update), null para manuais.
@@ -76,5 +75,33 @@ class LiderancaResource extends JsonResource
                 'municipio' => $acao->municipio->nome ?? null,
             ])),
         ];
+    }
+
+    /**
+     * Resolve a URL da foto em cascata:
+     *  (a) foto PRÓPRIA (upload manual) — override; `?v=` quebra cache na troca.
+     *  (b) herança por REFERÊNCIA da foto global do candidato (TSE): aponta para o
+     *      endpoint de streaming do store `candidato_fotos`, keyed por sequencial.
+     *      Depende de `politica` eager-loaded e do flag transitório
+     *      `candidato_tem_foto` pré-carregado em lote no controller (sem N+1).
+     *  (c) null.
+     */
+    protected function resolverFotoUrl(): ?string
+    {
+        if ($this->foto_path) {
+            return '/liderancas/'.$this->id.'/foto?v='.(optional($this->updated_at)->timestamp ?? 0);
+        }
+
+        if (
+            $this->isPolitica()
+            && $this->relationLoaded('politica')
+            && $this->politica
+            && ($this->candidato_tem_foto ?? false)
+        ) {
+            return '/me/estrategia/lideranca/foto/'.$this->politica->sequencial_candidato
+                .'?ano='.$this->politica->ano;
+        }
+
+        return null;
     }
 }
