@@ -15,6 +15,7 @@ class CompromissoController extends Controller
 {
     private const RELACOES = [
         'municipio:id_municipio,nome',
+        'orgao:id,nome,sigla',
         'responsavel:id,name',
     ];
 

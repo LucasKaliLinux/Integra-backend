@@ -23,6 +23,7 @@ class Compromisso extends Model
         'status',
         'id_municipio',
         'local',
+        'orgao_governo_id',
         'responsavel_user_id', // ⚠️ DEPRECATED: usar `participantes` para responsabilidade
         'responsavel_nome',
         'participantes',
@@ -56,13 +57,14 @@ class Compromisso extends Model
      */
     protected function camposParaBusca(): array
     {
-        $this->loadMissing(['municipio']);
+        $this->loadMissing(['municipio', 'orgao']);
 
         return [
             $this->titulo,
             $this->titulo,
             $this->tipo,
             $this->local,
+            $this->orgao?->nome,
             $this->responsavel_nome,
             $this->observacao,
             $this->municipio?->nome,
@@ -97,6 +99,15 @@ class Compromisso extends Model
     public function municipio(): BelongsTo
     {
         return $this->belongsTo(Municipio::class, 'id_municipio', 'id_municipio');
+    }
+
+    /**
+     * Local do compromisso quando for um órgão de governo selecionado (base
+     * GLOBAL `orgaos_governo`). Alternativa à coluna `local` em texto livre.
+     */
+    public function orgao(): BelongsTo
+    {
+        return $this->belongsTo(OrgaoGoverno::class, 'orgao_governo_id');
     }
 
     public function responsavel(): BelongsTo

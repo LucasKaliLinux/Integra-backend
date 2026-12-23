@@ -28,6 +28,14 @@ class CompromissoResource extends JsonResource
             'status' => $this->status,
             'local' => $this->local,
 
+            // Local do compromisso: órgão selecionado (FK) OU `local` texto livre.
+            'orgao_governo_id' => $this->orgao_governo_id,
+            'orgao' => $this->whenLoaded('orgao', fn () => $this->orgao ? [
+                'id' => $this->orgao->id,
+                'nome' => $this->orgao->nome,
+                'sigla' => $this->orgao->sigla,
+            ] : null),
+
             'municipio' => $this->whenLoaded('municipio', fn () => $this->municipio ? [
                 'id_municipio' => $this->municipio->id_municipio,
                 'nome' => $this->municipio->nome,
