@@ -80,12 +80,14 @@ class Acao extends Model
     }
 
     /**
-     * Fotos da seção "Trabalho" — ordenadas da mais recente para a mais antiga
-     * (a ordenação é cronológica; a coluna `ordem` é reservada para o futuro).
+     * Fotos da seção "Trabalho" — ordenadas pela DATA DO EVENTO (desc), não pela
+     * data de upload. A coluna `ordem` é reservada para ordenação manual futura.
      */
     public function fotos()
     {
-        return $this->hasMany(AcaoFoto::class, 'acao_id')->orderByDesc('created_at');
+        return $this->hasMany(AcaoFoto::class, 'acao_id')
+            ->orderByDesc('data')
+            ->orderByDesc('id');
     }
 
     protected static function booted(): void
@@ -106,13 +108,16 @@ class Acao extends Model
 
     /**
      * Campos que compõem a coluna `busca` (ver MontaIndiceBusca). Título em
-     * dobro para pesar mais que observação/relações no ranking do FULLTEXT.
+     * dobro para pesar mais que observação/relações no ranking do FULLTEXT. As
+     * legendas das fotos (seção "Trabalho") entram no índice para que um match
+     * de legenda caia na Ação — funciona nos dois drivers (fulltext/like) sem
+     * tocar no BuscaService.
      *
      * @return array<int, string|null>
      */
     protected function camposParaBusca(): array
     {
-        $this->loadMissing(['orgao', 'categoriaInvestimento', 'tipoAcao', 'status', 'municipio']);
+        $this->loadMissing(['orgao', 'categoriaInvestimento', 'tipoAcao', 'status', 'municipio', 'fotos']);
 
         return [
             $this->titulo,
@@ -125,6 +130,7 @@ class Acao extends Model
             $this->tipoAcao?->nome,
             $this->status?->nome,
             $this->municipio?->nome,
+            ...$this->fotos->pluck('legenda')->filter()->all(),
         ];
     }
 

@@ -5,7 +5,8 @@ namespace App\Http\Requests;
 use Illuminate\Foundation\Http\FormRequest;
 
 /**
- * Atualização da legenda de uma foto (salva no blur pelo front).
+ * Edição por foto: legenda (salva no blur pelo front) e data do evento. Só os
+ * campos enviados são alterados (validated() devolve o subconjunto presente).
  */
 class UpdateAcaoFotoRequest extends FormRequest
 {
@@ -18,6 +19,7 @@ class UpdateAcaoFotoRequest extends FormRequest
     {
         return [
             'legenda' => ['nullable', 'string', 'max:255'],
+            'data' => ['nullable', 'date'],
         ];
     }
 
@@ -25,6 +27,7 @@ class UpdateAcaoFotoRequest extends FormRequest
     {
         return [
             'legenda.max' => 'A legenda deve ter no máximo 255 caracteres.',
+            'data.date' => 'Data inválida.',
         ];
     }
 }

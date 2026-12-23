@@ -49,6 +49,46 @@ class StoreAcaoFotoRequest extends FormRequest
                     }
                 },
             ],
+
+            // Data DO EVENTO por foto (obrigatória), alinhada por índice a fotos[].
+            'datas' => ['required', 'array'],
+            'datas.*' => ['required', 'date'],
+
+            // Legenda por foto (opcional), também alinhada por índice a fotos[].
+            'legendas' => ['nullable', 'array'],
+            'legendas.*' => ['nullable', 'string', 'max:255'],
+        ];
+    }
+
+    /**
+     * Trava de alinhamento por índice: datas[] (e legendas[], se enviadas) têm
+     * que estar chaveadas EXATAMENTE como fotos[], ou seja 0..N-1 sequencial.
+     * Checar só a contagem deixaria passar chaves não-sequenciais (ex.: datas[0],
+     * datas[2], datas[3]) — a gravação por índice leria datas[1] inexistente e
+     * poria data/legenda na foto errada. Por isso 422, não "melhor esforço".
+     */
+    public function after(): array
+    {
+        return [
+            function ($validator) {
+                $fotos = $this->file('fotos');
+                $datas = $this->input('datas');
+                $legendas = $this->input('legendas');
+
+                if (! is_array($fotos) || $fotos === []) {
+                    return; // regras `fotos.array`/`fotos.min` já reportaram.
+                }
+
+                $chavesEsperadas = range(0, count($fotos) - 1);
+
+                if (is_array($datas) && array_keys($datas) !== $chavesEsperadas) {
+                    $validator->errors()->add('datas', 'Envie exatamente uma data para cada foto, na mesma ordem.');
+                }
+
+                if ($legendas !== null && is_array($legendas) && array_keys($legendas) !== $chavesEsperadas) {
+                    $validator->errors()->add('legendas', 'Envie uma legenda para cada foto (ou nenhuma), na mesma ordem.');
+                }
+            },
         ];
     }
 
@@ -63,6 +103,12 @@ class StoreAcaoFotoRequest extends FormRequest
             'fotos.*.file' => 'O arquivo enviado é inválido.',
             'fotos.*.mimes' => 'As imagens devem ser JPG, PNG ou WEBP.',
             'fotos.*.max' => 'Cada imagem deve ter no máximo 5MB.',
+            'datas.required' => 'Informe a data de cada foto.',
+            'datas.array' => 'Formato de datas inválido.',
+            'datas.*.required' => 'Informe a data da foto.',
+            'datas.*.date' => 'Data da foto inválida.',
+            'legendas.array' => 'Formato de legendas inválido.',
+            'legendas.*.max' => 'A legenda deve ter no máximo 255 caracteres.',
         ];
     }
 }

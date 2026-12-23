@@ -32,6 +32,8 @@ class AcaoFotoResource extends JsonResource
             ),
 
             'legenda' => $this->legenda,
+            // Data DO EVENTO (dimensão da galeria); created_at é a data do upload.
+            'data' => optional($this->data)->format('d/m/Y'),
             'created_at' => optional($this->created_at)->format('d/m/Y'),
 
             // Autoria no padrão {id, nome}; null quando o autor foi removido.

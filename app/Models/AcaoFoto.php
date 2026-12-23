@@ -16,10 +16,12 @@ class AcaoFoto extends Model
      */
     protected $fillable = [
         'legenda',
+        'data',
         'ordem',
     ];
 
     protected $casts = [
+        'data' => 'date',
         'ordem' => 'integer',
     ];
 

@@ -19,6 +19,7 @@ class IndexTrabalhoFotoRequest extends FormRequest
     public function rules(): array
     {
         return [
+            'q' => ['nullable', 'string', 'min:2', 'max:100'],
             'municipio' => ['nullable', 'integer', Rule::exists('municipios', 'id_municipio')],
             'acao' => ['nullable', 'integer'],
             'data_inicio' => ['nullable', 'date'],
@@ -30,6 +31,8 @@ class IndexTrabalhoFotoRequest extends FormRequest
     public function messages(): array
     {
         return [
+            'q.min' => 'Digite ao menos 2 caracteres para buscar.',
+            'q.max' => 'A busca deve ter no máximo 100 caracteres.',
             'municipio.integer' => 'Município inválido.',
             'municipio.exists' => 'Município não encontrado.',
             'acao.integer' => 'Ação inválida.',

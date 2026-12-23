@@ -9,6 +9,7 @@ use App\Http\Resources\AcaoFotoResource;
 use App\Models\Acao;
 use App\Models\AcaoFoto;
 use App\Services\ImagemService;
+use App\Support\BuscaNormalizador;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -87,6 +88,14 @@ class AcaoFotoController extends Controller
             }
         }
 
+        // Metadados alinhados por índice a fotos[] (o StoreAcaoFotoRequest já
+        // travou que as chaves são 0..N-1 sequenciais). $binarios já foi montado
+        // sequencialmente na ordem de iteração de fotos[]; array_values() em
+        // datas/legendas é defesa em profundidade para que a gravação por índice
+        // nunca leia uma chave faltante, qualquer que seja o formato recebido.
+        $datas = array_values((array) $request->input('datas'));
+        $legendas = array_values((array) $request->input('legendas', []));
+
         $gravados = [];
 
         DB::beginTransaction();
@@ -94,7 +103,7 @@ class AcaoFotoController extends Controller
         try {
             $criadas = [];
 
-            foreach ($binarios as $binario) {
+            foreach ($binarios as $i => $binario) {
                 $path = self::DIR.'/'.Str::uuid()->toString().'.jpg';
                 Storage::disk('local')->put($path, $binario);
                 $gravados[] = $path;
@@ -103,6 +112,8 @@ class AcaoFotoController extends Controller
                 $foto->acao_id = $acao->id;
                 $foto->deputado_id = $acao->deputado_id; // denormalizado do tenant da ação
                 $foto->foto_path = $path;
+                $foto->data = $datas[$i];
+                $foto->legenda = $legendas[$i] ?? null;
                 $foto->created_by = $request->user()->id;
                 $foto->save();
 
@@ -124,12 +135,17 @@ class AcaoFotoController extends Controller
             return response()->json(['message' => 'Erro ao enviar as fotos.'], 500);
         }
 
+        // Legendas entram no índice de busca da Ação: reindexa UMA vez após o
+        // lote (não por foto — 10 fotos reindexariam a ação 10x).
+        $this->reindexarBuscaAcao($acao);
+
         return AcaoFotoResource::collection(collect($criadas))
             ->additional(['message' => 'Fotos enviadas com sucesso.']);
     }
 
     /**
-     * PATCH /acoes/{id}/fotos/{foto} — atualiza a legenda.
+     * PATCH /acoes/{id}/fotos/{foto} — atualiza legenda e/ou data (só os campos
+     * enviados são alterados).
      */
     public function update(UpdateAcaoFotoRequest $request, string $id, string $foto)
     {
@@ -139,9 +155,17 @@ class AcaoFotoController extends Controller
         // Foto necessariamente da ação (e, por consequência, do deputado).
         $registro = $acao->fotos()->with('autor:id,name')->findOrFail($foto);
 
-        $registro->update(['legenda' => $request->input('legenda')]);
+        $registro->update($request->validated());
 
-        return new AcaoFotoResource($registro);
+        // A legenda pesa no índice de busca da Ação — reindexa (uma query só).
+        $this->reindexarBuscaAcao($acao);
+
+        // Envelope `data` explícito: o Resource agora expõe um campo `data` (data
+        // do evento), que colide com a chave de wrapping automática do Laravel e
+        // ACHATARIA o recurso singular. Embrulhar à mão mantém o contrato
+        // {data:{...}} idêntico ao das coleções (store/index/galeria) — a mudança
+        // vira puramente aditiva (ganha o campo `data` dentro do objeto).
+        return response()->json(['data' => new AcaoFotoResource($registro)]);
     }
 
     /**
@@ -157,15 +181,20 @@ class AcaoFotoController extends Controller
         // O evento deleting de AcaoFoto apaga o arquivo do disco privado.
         $registro->delete();
 
+        // Removeu uma legenda do índice de busca da Ação — reindexa (uma query).
+        $this->reindexarBuscaAcao($acao);
+
         return response()->json(['message' => 'Foto removida com sucesso.']);
     }
 
     /**
      * GET /me/trabalho/fotos — galeria agregada paginada, escopada por tenant.
      *
-     * Filtros opcionais: municipio (id), acao (id), periodo (data_inicio/data_fim
-     * sobre created_at da foto). O filtro por município usa whereHas('acao') só
-     * quando aplicado — não denormalizamos id_municipio na foto.
+     * Filtros opcionais: q (texto livre em legenda + título da ação), municipio
+     * (id), acao (id) e período (data_inicio/data_fim sobre a DATA DO EVENTO da
+     * foto). Ordena pela data do evento (desc), não pela data de upload. O filtro
+     * por município usa whereHas('acao') só quando aplicado — não denormalizamos
+     * id_municipio na foto.
      */
     public function galeria(IndexTrabalhoFotoRequest $request)
     {
@@ -175,7 +204,30 @@ class AcaoFotoController extends Controller
                 'acao.municipio:id_municipio,nome',
                 'autor:id,name',
             ])
-            ->latest('created_at');
+            ->orderByDesc('data')
+            ->orderByDesc('id');
+
+        // Busca "inteligente": tolerante a acento/caixa (normalização + collation).
+        // Conjunto já escopado ao tenant → LIKE basta (sem fulltext/coluna busca).
+        // AND entre tokens; cada token casa a legenda OU o título da ação.
+        if ($request->filled('q')) {
+            // Teto de tokens: cada token vira uma subconsulta correlacionada
+            // (whereHas). Mesmo com `q` limitado a 100 chars, limitamos a 10
+            // tokens efetivos para não gerar N subconsultas numa string densa.
+            $tokens = array_slice(
+                BuscaNormalizador::tokenizar((string) $request->input('q'), false),
+                0,
+                10,
+            );
+
+            foreach ($tokens as $token) {
+                $like = '%'.$this->escapeLike($token).'%';
+                $query->where(function ($sub) use ($like) {
+                    $sub->where('legenda', 'like', $like)
+                        ->orWhereHas('acao', fn ($a) => $a->where('titulo', 'like', $like));
+                });
+            }
+        }
 
         if ($request->filled('acao')) {
             $query->where('acao_id', $request->integer('acao'));
@@ -187,11 +239,11 @@ class AcaoFotoController extends Controller
         }
 
         if ($request->filled('data_inicio')) {
-            $query->whereDate('created_at', '>=', $request->date('data_inicio'));
+            $query->whereDate('data', '>=', $request->date('data_inicio'));
         }
 
         if ($request->filled('data_fim')) {
-            $query->whereDate('created_at', '<=', $request->date('data_fim'));
+            $query->whereDate('data', '<=', $request->date('data_fim'));
         }
 
         $perPage = $request->integer('per_page') ?: 24;
@@ -241,5 +293,28 @@ class AcaoFotoController extends Controller
         if ($path && Storage::disk('local')->exists($path)) {
             Storage::disk('local')->delete($path);
         }
+    }
+
+    /**
+     * Recalcula a coluna desnormalizada `busca` da Ação-pai (as legendas das
+     * fotos entram no índice — ver Acao::camposParaBusca). Grava com query
+     * builder cru, como o BuscaIndexador: não re-dispara observers nem mexe em
+     * updated_at. Chamado UMA vez por operação (após o lote no store).
+     */
+    private function reindexarBuscaAcao(Acao $acao): void
+    {
+        $acao->load('fotos'); // legendas atualizadas (após store/update/destroy)
+
+        DB::table('acoes')
+            ->where('id', $acao->id)
+            ->update(['busca' => $acao->montarTextoBusca()]);
+    }
+
+    /**
+     * Escapa os curingas do LIKE (% _ \) para que entrem como literais.
+     */
+    private function escapeLike(string $valor): string
+    {
+        return str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $valor);
     }
 }
