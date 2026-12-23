@@ -102,7 +102,14 @@ class RankingLideranacaService
      * Decay linear 0–60 dias:
      * - 0 dias (hoje) = 10 pontos
      * - 60 dias atrás = 0 pontos
-     * - Sem reunião = 0 pontos
+     * - Sem contato = 0 pontos
+     *
+     * "Contato" = o MAIOR entre a última reunião (reuniao_liderancas) e a última
+     * foto da seção "Trabalho" em que a liderança aparece como participante
+     * VINCULADO (acao_foto_participantes.lideranca_id). Estende a FONTE da mesma
+     * subnota — não é dimensão nova e não entra na frequência (evita dupla
+     * contagem/gaming). Participante de nome livre (lideranca_id null) é
+     * invisível aqui, pois filtramos pelo FK. O decay 0–60 é idêntico ao anterior.
      */
     private function subnotaRecencia(int $deputadoId, int $liderancaId): float
     {
@@ -111,19 +118,36 @@ class RankingLideranacaService
             ->where('lideranca_id', $liderancaId)
             ->max('data');
 
-        if (! $ultimaReuniaoData) {
+        // Última foto em que a liderança é participante VINCULADO. O join a
+        // acao_fotos naturalmente exclui lideranca_id null, e o filtro por
+        // f.deputado_id é INVARIANTE DE SEGURANÇA: jamais puxar foto de outro
+        // gabinete para a recência desta liderança. p.deputado_id (denormalizado,
+        // igual por construção) entra para usar o índice (deputado_id, lideranca_id).
+        $ultimaFotoData = DB::table('acao_foto_participantes as p')
+            ->join('acao_fotos as f', 'f.id', '=', 'p.acao_foto_id')
+            ->where('p.deputado_id', $deputadoId)
+            ->where('p.lideranca_id', $liderancaId)
+            ->where('f.deputado_id', $deputadoId)
+            ->max('f.data');
+
+        // Maior das duas datas (ISO 'Y-m-d' → comparação lexicográfica = cronológica).
+        $datas = array_filter([$ultimaReuniaoData, $ultimaFotoData]);
+
+        if (empty($datas)) {
             return 0.0;
         }
+
+        $ultimoContato = max($datas);
 
         // Carbon 3 retorna diffInDays assinado/float; normaliza para inteiro absoluto.
-        $diasDesdeReuniao = (int) abs(now()->diffInDays($ultimaReuniaoData));
+        $diasDesdeContato = (int) abs(now()->diffInDays($ultimoContato));
 
         // Decay linear 0-60 dias
-        if ($diasDesdeReuniao >= 60) {
+        if ($diasDesdeContato >= 60) {
             return 0.0;
         }
 
-        return max(0, 10 * (1 - $diasDesdeReuniao / 60));
+        return max(0, 10 * (1 - $diasDesdeContato / 60));
     }
 
     /**

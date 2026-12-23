@@ -3,6 +3,7 @@
 namespace App\Http\Requests;
 
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Rule;
 
 /**
  * Upload MÚLTIPLO de fotos de uma ação (1..10 por request).
@@ -57,6 +58,24 @@ class StoreAcaoFotoRequest extends FormRequest
             // Legenda por foto (opcional), também alinhada por índice a fotos[].
             'legendas' => ['nullable', 'array'],
             'legendas.*' => ['nullable', 'string', 'max:255'],
+
+            // Participantes por foto (opcional): participantes[<i>] é a LISTA de
+            // participantes da foto de índice <i> em fotos[]. Cada participante é
+            // {lideranca_id?: int|null, nome: string}. Diferente de datas/legendas,
+            // NÃO exige alinhamento 0..N-1: fotos sem participante simplesmente
+            // omitem o índice.
+            'participantes' => ['nullable', 'array'],
+            'participantes.*' => ['nullable', 'array'],
+            'participantes.*.*' => ['array'],
+            'participantes.*.*.nome' => ['required', 'string', 'max:255'],
+            'participantes.*.*.lideranca_id' => [
+                'nullable',
+                'integer',
+                // IDOR: só aceita liderança do PRÓPRIO deputado. `lideranca_id` de
+                // outro tenant → 422 (falha na validação, não grava vínculo).
+                Rule::exists('liderancas', 'id')
+                    ->where('deputado_id', $this->user()?->deputado_id),
+            ],
         ];
     }
 
@@ -109,6 +128,10 @@ class StoreAcaoFotoRequest extends FormRequest
             'datas.*.date' => 'Data da foto inválida.',
             'legendas.array' => 'Formato de legendas inválido.',
             'legendas.*.max' => 'A legenda deve ter no máximo 255 caracteres.',
+            'participantes.array' => 'Formato de participantes inválido.',
+            'participantes.*.*.nome.required' => 'Informe o nome do participante.',
+            'participantes.*.*.nome.max' => 'O nome do participante deve ter no máximo 255 caracteres.',
+            'participantes.*.*.lideranca_id.exists' => 'Liderança inválida.',
         ];
     }
 }

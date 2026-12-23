@@ -24,7 +24,7 @@ class BuscaIndexador
         return $this->reindexar(
             Acao::query(),
             'acoes',
-            ['orgao', 'categoriaInvestimento', 'tipoAcao', 'status', 'municipio', 'fotos'],
+            ['orgao', 'categoriaInvestimento', 'tipoAcao', 'status', 'municipio', 'fotos', 'fotos.participantes'],
             $deputadoId,
         );
     }

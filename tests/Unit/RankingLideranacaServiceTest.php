@@ -2,11 +2,19 @@
 
 namespace Tests\Unit;
 
+use App\Models\Acao;
+use App\Models\AcaoFoto;
+use App\Models\AcaoFotoParticipante;
 use App\Models\CargoLideranca;
+use App\Models\CategoriaInvestimento;
 use App\Models\ClassificacaoLideranca;
 use App\Models\Deputado;
 use App\Models\Lideranca;
 use App\Models\Municipio;
+use App\Models\OrgaoGoverno;
+use App\Models\StatusAcao;
+use App\Models\TipoAcao;
+use App\Models\User;
 use App\Services\RankingLideranacaService;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Tests\TestCase;
@@ -116,7 +124,7 @@ class RankingLideranacaServiceTest extends TestCase
         $this->assertTrue($scores1->count() >= 1);
         $item1 = $scores1->firstWhere('lideranca_id', $lideranca1->id);
         $this->assertNotNull($item1);
-        $this->assertGreater($item1['pontos_recencia'], 0);
+        $this->assertGreaterThan(0, $item1['pontos_recencia']);
 
         // lideranca2 não deve ter data de reunião, então pontos_recencia = 0
         $item2 = $scores2->firstWhere('lideranca_id', $lideranca2->id);
@@ -154,15 +162,133 @@ class RankingLideranacaServiceTest extends TestCase
     }
 
     /**
+     * RECÊNCIA ESTENDIDA: ser participante VINCULADO de uma foto conta como
+     * contato. Sem nenhuma reunião, uma foto recente já dá recência > 0.
+     */
+    public function test_recencia_considera_foto_de_participante_vinculado()
+    {
+        $deputado = Deputado::factory()->create();
+        $lideranca = $this->criarLideranca($deputado);
+
+        // Nenhuma reunião; só uma foto há 10 dias com a liderança vinculada.
+        $this->criarFotoParticipante($deputado, $lideranca->id, now()->subDays(10));
+
+        $scores = $this->service->calcularScores($deputado);
+        $item = $scores->firstWhere('lideranca_id', $lideranca->id);
+
+        // Decay 0–60: ~10 dias → recência bem acima de zero (≈8,33).
+        $this->assertGreaterThan(0, $item['pontos_recencia']);
+        // E suficiente para nível 1 (recência >= 4).
+        $this->assertGreaterThanOrEqual(1, $item['nivel_atividade']);
+    }
+
+    /**
+     * RECÊNCIA usa o MAIOR entre reunião e foto: foto recente supera reunião
+     * antiga.
+     */
+    public function test_recencia_usa_a_data_mais_recente_entre_reuniao_e_foto()
+    {
+        $deputado = Deputado::factory()->create();
+        $lideranca = $this->criarLideranca($deputado);
+
+        // Reunião antiga (50 dias) e foto recente (5 dias).
+        $this->criarReuniaoReuniaoLideranca($deputado->id, $lideranca->id, now()->subDays(50));
+        $this->criarFotoParticipante($deputado, $lideranca->id, now()->subDays(5));
+
+        $scores = $this->service->calcularScores($deputado);
+        $item = $scores->firstWhere('lideranca_id', $lideranca->id);
+
+        // A reunião de 50 dias sozinha daria ~1,67; a foto de 5 dias dá ~9,17.
+        // Como pegamos o maior, a recência tem que refletir a FOTO.
+        $this->assertGreaterThan(8, $item['pontos_recencia']);
+    }
+
+    /**
+     * Participante de NOME LIVRE (lideranca_id null) é invisível ao ranking —
+     * não muda a recência de ninguém.
+     */
+    public function test_participante_nome_livre_nao_afeta_recencia()
+    {
+        $deputado = Deputado::factory()->create();
+        $lideranca = $this->criarLideranca($deputado);
+
+        // Foto com participante SEM vínculo (lideranca_id null), bem recente.
+        $this->criarFotoParticipante($deputado, null, now()->subDays(1));
+
+        $scores = $this->service->calcularScores($deputado);
+        $item = $scores->firstWhere('lideranca_id', $lideranca->id);
+
+        $this->assertEquals(0, $item['pontos_recencia']);
+    }
+
+    /**
+     * INVARIANTE DE SEGURANÇA: foto de OUTRO gabinete não entra na recência,
+     * mesmo que a linha de participante aponte para a liderança-alvo.
+     */
+    public function test_foto_de_outro_deputado_nao_entra_na_recencia()
+    {
+        $deputado = Deputado::factory()->create();
+        $outroDeputado = Deputado::factory()->create();
+        $lideranca = $this->criarLideranca($deputado);
+
+        // Foto pertencente ao OUTRO deputado, mas com uma linha de participante
+        // forjada apontando para a liderança do deputado-alvo.
+        $this->criarFotoParticipante($outroDeputado, $lideranca->id, now()->subDays(1));
+
+        $scores = $this->service->calcularScores($deputado);
+        $item = $scores->firstWhere('lideranca_id', $lideranca->id);
+
+        $this->assertEquals(0, $item['pontos_recencia']);
+    }
+
+    /**
+     * Helper: cria uma Ação + foto (seção "Trabalho") + um participante.
+     * `$liderancaId` null = participante de nome livre. `$deputado` é o dono da
+     * foto (tenant) — usado nos testes de isolamento.
+     */
+    private function criarFotoParticipante(Deputado $deputado, ?int $liderancaId, $data): AcaoFoto
+    {
+        $user = User::factory()->create(['deputado_id' => $deputado->id, 'ativo' => true]);
+
+        $acao = Acao::create([
+            'deputado_id' => $deputado->id,
+            'user_id' => $user->id,
+            'id_municipio' => Municipio::query()->value('id_municipio'),
+            'orgao_governo_id' => OrgaoGoverno::query()->value('id'),
+            'categoria_investimento_id' => CategoriaInvestimento::query()->value('id'),
+            'tipo_acao_id' => TipoAcao::query()->value('id'),
+            'status_id' => StatusAcao::query()->value('id'),
+            'titulo' => 'Ação Ranking '.uniqid(),
+            'valor' => 1000,
+            'ano' => 2027,
+        ]);
+
+        $foto = new AcaoFoto;
+        $foto->acao_id = $acao->id;
+        $foto->deputado_id = $deputado->id;
+        $foto->foto_path = 'acoes/fotos/'.uniqid().'.jpg';
+        $foto->data = $data->toDateString();
+        $foto->created_by = $user->id;
+        $foto->save();
+
+        $participante = new AcaoFotoParticipante;
+        $participante->acao_foto_id = $foto->id;
+        $participante->deputado_id = $deputado->id;
+        $participante->lideranca_id = $liderancaId;
+        $participante->nome = 'Participante '.uniqid();
+        $participante->save();
+
+        return $foto;
+    }
+
+    /**
      * Helper: cria uma liderança associada a um deputado.
      */
     private function criarLideranca(Deputado $deputado): Lideranca
     {
-        // Criar municipio se não existir
-        $municipio = Municipio::firstOrCreate(['id_municipio' => 1], [
-            'nome' => 'Teste',
-            'uf' => 'SP',
-        ]);
+        // Usa um município já existente (base IBGE seeded; id_municipio não é
+        // fillable, então firstOrCreate com id fixo não funciona).
+        $municipio = Municipio::query()->firstOrFail();
 
         // Criar classificação
         $classificacao = ClassificacaoLideranca::firstOrCreate(['slug' => 'politica'], [

@@ -74,6 +74,9 @@ php artisan tse:importar-fotos storage/app/foto_cand_2024_BA.zip --ano=2024  # i
 # Busca universal: reconstrói a coluna desnormalizada `busca`
 php artisan busca:reindex                 # todas as entidades
 php artisan busca:reindex --entidade=acoes # ex.: após importar/mexer em fotos (legendas)
+# OBRIGATÓRIO após a migration de participantes de foto (Trabalho): sem isto,
+# fotos ANTIGAS não serão encontradas pelo NOME dos participantes recém-cadastrados.
+# (as novas já entram no índice na hora pelo controller).
 
 # Radar: recasar notícias / backfill (manutenção)
 php artisan noticias:recasar

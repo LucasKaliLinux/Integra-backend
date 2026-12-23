@@ -188,6 +188,10 @@ Route::middleware(['auth:sanctum', 'active'])->group(function () {
             // Seção "Trabalho": galeria agregada de fotos (todas as ações do
             // deputado), paginada e filtrável. Escopo estrito por deputado_id.
             Route::get('/me/trabalho/fotos', [AcaoFotoController::class, 'galeria']);
+
+            // Seção "Trabalho": álbuns (agregado POR AÇÃO) — capa, total de fotos
+            // e participantes distintos. Mesmos filtros/escopo da galeria.
+            Route::get('/me/trabalho/albuns', [AcaoFotoController::class, 'albuns']);
         });
 
         // Gestão de equipe é OPERACIONAL: exige gabinete com acesso liberado

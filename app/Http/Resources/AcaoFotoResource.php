@@ -41,6 +41,17 @@ class AcaoFotoResource extends JsonResource
                 ? ['id' => $this->autor->id, 'nome' => $this->autor->name]
                 : null,
 
+            // Participantes da foto (quem aparece). Campo ADITIVO: só sai quando a
+            // relação é eager-loaded. `lideranca_id` null = participante
+            // desconhecido pelo sistema; `nome` é sempre o rótulo/snapshot.
+            'participantes' => $this->whenLoaded('participantes', fn () => $this->participantes
+                ->map(fn ($p) => [
+                    'id' => $p->id,
+                    'nome' => $p->nome,
+                    'lideranca_id' => $p->lideranca_id,
+                ])
+                ->values()),
+
             // Presentes APENAS na galeria agregada (/me/trabalho/fotos), onde a
             // relação `acao` (e seu município) é eager-loaded.
             'acao' => $this->whenLoaded('acao', fn () => [

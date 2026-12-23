@@ -4,8 +4,10 @@ namespace Tests\Feature;
 
 use App\Models\Acao;
 use App\Models\AcaoFoto;
+use App\Models\CargoLideranca;
 use App\Models\CategoriaInvestimento;
 use App\Models\Deputado;
+use App\Models\Lideranca;
 use App\Models\Municipio;
 use App\Models\OrgaoGoverno;
 use App\Models\StatusAcao;
@@ -503,6 +505,225 @@ class AcaoFotoControllerTest extends TestCase
         $this->assertStringContainsString('pavimentacao', $busca);
     }
 
+    // -------------------------------------------------------- PARTICIPANTES
+
+    public function test_upload_grava_participante_vinculado_e_nome_livre(): void
+    {
+        Storage::fake('local');
+        $acao = $this->criarAcao($this->deputado, $this->user);
+        $lider = $this->criarLideranca($this->deputado, $this->user, 'Maria Silva');
+
+        $response = $this->postJson("/api/acoes/{$acao->id}/fotos", [
+            'fotos' => [UploadedFile::fake()->image('a.jpg', 400, 400)],
+            'datas' => ['2027-03-15'],
+            'participantes' => [
+                0 => [
+                    ['lideranca_id' => $lider->id, 'nome' => 'Maria Silva'],
+                    ['nome' => 'Zé do Bar'], // desconhecido pelo sistema
+                ],
+            ],
+        ]);
+
+        $response->assertOk();
+        $response->assertJsonCount(2, 'data.0.participantes');
+
+        // Vinculado: expõe {id, nome, lideranca_id}.
+        $this->assertSame(
+            ['id', 'nome', 'lideranca_id'],
+            array_keys($response->json('data.0.participantes.0')),
+        );
+        $response->assertJsonPath('data.0.participantes.0.nome', 'Maria Silva');
+        $response->assertJsonPath('data.0.participantes.0.lideranca_id', $lider->id);
+        // Nome livre: lideranca_id null.
+        $response->assertJsonPath('data.0.participantes.1.nome', 'Zé do Bar');
+        $response->assertJsonPath('data.0.participantes.1.lideranca_id', null);
+
+        $fotoId = $response->json('data.0.id');
+        $this->assertDatabaseHas('acao_foto_participantes', [
+            'acao_foto_id' => $fotoId,
+            'deputado_id' => $this->deputado->id, // tenant denormalizado da foto
+            'lideranca_id' => $lider->id,
+            'nome' => 'Maria Silva',
+        ]);
+        $this->assertDatabaseHas('acao_foto_participantes', [
+            'acao_foto_id' => $fotoId,
+            'lideranca_id' => null,
+            'nome' => 'Zé do Bar',
+        ]);
+    }
+
+    public function test_upload_rejeita_lideranca_de_outro_deputado(): void
+    {
+        Storage::fake('local');
+
+        $outro = $this->criarDeputado();
+        $this->criarGabineteCortesia($outro);
+        $outroUser = User::factory()->create(['deputado_id' => $outro->id, 'ativo' => true]);
+        $liderAlheia = $this->criarLideranca($outro, $outroUser, 'Líder Alheio');
+
+        $acao = $this->criarAcao($this->deputado, $this->user);
+
+        // IDOR: vincular liderança de OUTRO deputado → 422 na validação.
+        $response = $this->postJson("/api/acoes/{$acao->id}/fotos", [
+            'fotos' => [UploadedFile::fake()->image('a.jpg', 400, 400)],
+            'datas' => ['2027-03-15'],
+            'participantes' => [
+                0 => [['lideranca_id' => $liderAlheia->id, 'nome' => 'Hack']],
+            ],
+        ]);
+
+        $response->assertStatus(422)
+            ->assertJsonValidationErrors('participantes.0.0.lideranca_id');
+
+        // Atomicidade: nada gravado (nem foto, nem participante).
+        $this->assertSame(0, $acao->fotos()->count());
+        $this->assertDatabaseMissing('acao_foto_participantes', ['nome' => 'Hack']);
+    }
+
+    public function test_patch_substitui_e_limpa_participantes(): void
+    {
+        Storage::fake('local');
+        $acao = $this->criarAcao($this->deputado, $this->user);
+        $lider = $this->criarLideranca($this->deputado, $this->user, 'Maria Silva');
+
+        // Cria a foto já com 1 participante.
+        $fotoId = $this->postJson("/api/acoes/{$acao->id}/fotos", [
+            'fotos' => [UploadedFile::fake()->image('a.jpg', 400, 400)],
+            'datas' => ['2027-03-15'],
+            'participantes' => [0 => [['lideranca_id' => $lider->id, 'nome' => 'Maria Silva']]],
+        ])->assertOk()->json('data.0.id');
+
+        // PATCH enviando participantes SUBSTITUI o conjunto.
+        $this->patchJson("/api/acoes/{$acao->id}/fotos/{$fotoId}", [
+            'participantes' => [['nome' => 'Novo Participante']],
+        ])->assertOk()
+            ->assertJsonCount(1, 'data.participantes')
+            ->assertJsonPath('data.participantes.0.nome', 'Novo Participante')
+            ->assertJsonPath('data.participantes.0.lideranca_id', null);
+
+        $this->assertDatabaseMissing('acao_foto_participantes', ['nome' => 'Maria Silva']);
+
+        // PATCH sem a chave `participantes` PRESERVA o conjunto atual.
+        $this->patchJson("/api/acoes/{$acao->id}/fotos/{$fotoId}", [
+            'legenda' => 'Só legenda',
+        ])->assertOk()->assertJsonCount(1, 'data.participantes');
+
+        // PATCH com lista vazia LIMPA todos.
+        $this->patchJson("/api/acoes/{$acao->id}/fotos/{$fotoId}", [
+            'participantes' => [],
+        ])->assertOk()->assertJsonCount(0, 'data.participantes');
+
+        $this->assertSame(0, AcaoFoto::find($fotoId)->participantes()->count());
+    }
+
+    public function test_galeria_busca_q_casa_nome_de_participante(): void
+    {
+        Storage::fake('local');
+        $acao = $this->criarAcao($this->deputado, $this->user);
+
+        $this->postJson("/api/acoes/{$acao->id}/fotos", [
+            'fotos' => [UploadedFile::fake()->image('a.jpg', 400, 400)],
+            'datas' => ['2027-04-01'],
+            'participantes' => [0 => [['nome' => 'Fernanda Oliveira']]],
+        ])->assertOk();
+
+        $this->getJson('/api/me/trabalho/fotos?q=fernanda')
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.acao.id', $acao->id);
+    }
+
+    public function test_nome_de_participante_entra_no_indice_de_busca_da_acao(): void
+    {
+        Storage::fake('local');
+        $acao = $this->criarAcao($this->deputado, $this->user);
+
+        $this->postJson("/api/acoes/{$acao->id}/fotos", [
+            'fotos' => [UploadedFile::fake()->image('a.jpg', 400, 400)],
+            'datas' => ['2027-04-01'],
+            'participantes' => [0 => [['nome' => 'Joaquim Nabuco']]],
+        ])->assertOk();
+
+        $busca = (string) \Illuminate\Support\Facades\DB::table('acoes')->where('id', $acao->id)->value('busca');
+        $this->assertStringContainsString('joaquim', $busca);
+        $this->assertStringContainsString('nabuco', $busca);
+    }
+
+    // --------------------------------------------------------------- ÁLBUNS
+
+    public function test_albuns_retorna_capa_correta_e_participantes_agregados(): void
+    {
+        Storage::fake('local');
+
+        $lider = $this->criarLideranca($this->deputado, $this->user, 'Maria Silva');
+
+        // Ação A: 2 fotos. A capa deve ser a de maior DATA (2027-02-20).
+        $acaoA = $this->criarAcao($this->deputado, $this->user);
+        $acaoA->update(['titulo' => 'Entrega de obra']);
+        $this->postJson("/api/acoes/{$acaoA->id}/fotos", [
+            'fotos' => [UploadedFile::fake()->image('a.jpg', 400, 400)],
+            'datas' => ['2027-02-10'],
+            'participantes' => [0 => [['lideranca_id' => $lider->id, 'nome' => 'Maria Silva']]],
+        ])->assertOk();
+        $this->postJson("/api/acoes/{$acaoA->id}/fotos", [
+            'fotos' => [UploadedFile::fake()->image('b.jpg', 400, 400)],
+            'datas' => ['2027-02-20'],
+            'participantes' => [0 => [
+                ['lideranca_id' => $lider->id, 'nome' => 'Maria Silva'], // repetida → distinta
+                ['nome' => 'João Livre'],
+            ]],
+        ])->assertOk();
+
+        // Ação B: 1 foto, data anterior → vem DEPOIS de A na ordenação.
+        $acaoB = $this->criarAcao($this->deputado, $this->user);
+        $this->postJson("/api/acoes/{$acaoB->id}/fotos", [
+            'fotos' => [UploadedFile::fake()->image('c.jpg', 400, 400)],
+            'datas' => ['2027-01-05'],
+        ])->assertOk();
+
+        $response = $this->getJson('/api/me/trabalho/albuns');
+        $response->assertOk();
+        $this->assertCount(2, $response->json('data'));
+
+        // Ordenado pela foto mais recente: A (2027-02-20) antes de B (2027-01-05).
+        $this->assertSame($acaoA->id, $response->json('data.0.acao.id'));
+        $response->assertJsonPath('data.0.acao.titulo', 'Entrega de obra');
+        $response->assertJsonPath('data.0.total_fotos', 2);
+
+        // Capa = foto de maior data (desempate id desc) — id embutido na rota.
+        $capaId = AcaoFoto::where('acao_id', $acaoA->id)
+            ->orderByDesc('data')->orderByDesc('id')->value('id');
+        $this->assertStringContainsString("/fotos/{$capaId}/arquivo", $response->json('data.0.capa.url'));
+
+        // Participantes distintos agregados das 2 fotos: Maria (1x, deduplicada)
+        // + João = 2 no total; lista traz os dois.
+        $response->assertJsonPath('data.0.participantes_total', 2);
+        $this->assertCount(2, $response->json('data.0.participantes'));
+        $nomes = array_column($response->json('data.0.participantes'), 'nome');
+        $this->assertContains('Maria Silva', $nomes);
+        $this->assertContains('João Livre', $nomes);
+
+        // Álbum B sem participantes.
+        $response->assertJsonPath('data.1.acao.id', $acaoB->id);
+        $response->assertJsonPath('data.1.participantes_total', 0);
+        $response->assertJsonPath('data.1.participantes', []);
+    }
+
+    public function test_albuns_nao_vaza_de_outro_deputado(): void
+    {
+        Storage::fake('local');
+
+        $outro = $this->criarDeputado();
+        $this->criarGabineteCortesia($outro);
+        $outroUser = User::factory()->create(['deputado_id' => $outro->id, 'ativo' => true]);
+        $acaoAlheia = $this->criarAcao($outro, $outroUser);
+        $this->criarFoto($acaoAlheia);
+
+        $this->getJson('/api/me/trabalho/albuns')
+            ->assertOk()
+            ->assertJsonCount(0, 'data');
+    }
+
     // ------------------------------------------------------------- HELPERS
 
     private function criarDeputado(): Deputado
@@ -530,6 +751,20 @@ class AcaoFotoControllerTest extends TestCase
             'numero_sei' => '12345.678901/2027-00',
             'valor' => 15000.50,
             'ano' => 2027,
+        ]);
+    }
+
+    private function criarLideranca(Deputado $deputado, User $user, string $nome): Lideranca
+    {
+        $cargo = CargoLideranca::query()->first();
+
+        return Lideranca::create([
+            'deputado_id' => $deputado->id,
+            'user_id' => $user->id,
+            'id_municipio' => Municipio::query()->value('id_municipio'),
+            'classificacao_id' => $cargo->classificacao_id,
+            'funcao_id' => $cargo->id,
+            'nome' => $nome,
         ]);
     }
 

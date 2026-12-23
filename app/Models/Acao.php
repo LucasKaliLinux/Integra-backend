@@ -117,7 +117,7 @@ class Acao extends Model
      */
     protected function camposParaBusca(): array
     {
-        $this->loadMissing(['orgao', 'categoriaInvestimento', 'tipoAcao', 'status', 'municipio', 'fotos']);
+        $this->loadMissing(['orgao', 'categoriaInvestimento', 'tipoAcao', 'status', 'municipio', 'fotos', 'fotos.participantes']);
 
         return [
             $this->titulo,
@@ -131,6 +131,9 @@ class Acao extends Model
             $this->status?->nome,
             $this->municipio?->nome,
             ...$this->fotos->pluck('legenda')->filter()->all(),
+            // Nomes dos participantes das fotos (seção "Trabalho") entram no índice
+            // para que uma busca pelo nome de quem aparece caia na Ação.
+            ...$this->fotos->flatMap(fn ($foto) => $foto->participantes->pluck('nome'))->filter()->all(),
         ];
     }
 

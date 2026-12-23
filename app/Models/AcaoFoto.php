@@ -47,4 +47,14 @@ class AcaoFoto extends Model
     {
         return $this->belongsTo(User::class, 'created_by');
     }
+
+    /**
+     * Participantes da foto (quem aparece). Cada um é um rótulo/snapshot,
+     * opcionalmente vinculado a uma liderança do gabinete. O cascadeOnDelete da
+     * FK apaga as linhas junto com a foto.
+     */
+    public function participantes()
+    {
+        return $this->hasMany(AcaoFotoParticipante::class, 'acao_foto_id');
+    }
 }
